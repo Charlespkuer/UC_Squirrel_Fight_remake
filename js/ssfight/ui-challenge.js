@@ -598,6 +598,9 @@
   }
   // 原版键盘光标一动就选中并换右侧，所以这里挂在 mouseenter 上，而不是只在点击时。
   // 换帧会重建行文本与 .uc-pop 壳，所以补 refreshShell + repaintRows。
+  function prefetchFoe(foe) {
+    try { if (foe && window.SfFight && SfFight.prefetchMatch) SfFight.prefetchMatch(foe); } catch (e) {}
+  }
   function selectRow(i) {
     if (!current) return;
     current.sel = i;
@@ -607,7 +610,9 @@
       if (row && row.gotoAndStop) { stopAt(row, k === i ? 2 : 1); refreshShell(row); }
     }
     repaintRows();                                     // 换帧重建了文本节点 → 重写一遍
-    showUserPic(current.view, foeAt(i));
+    const foe = foeAt(i);
+    showUserPic(current.view, foe);
+    prefetchFoe(foe);
   }
   function fightRow(i) {
     const foe = foeAt(i);
@@ -1085,7 +1090,7 @@
       const gemLv = g && g.gem && State.gemLevel ? State.gemLevel(g.gem.id) : 0;
       const extra = [gearNames[ty] || '', orange ? '橙装' : '', gemLv ? '宝石 Lv' + gemLv : '']
         .filter(Boolean).join(' · ');
-      return '<li><span class="sf-fd-icon gear" data-img="images/ui/icons/gear/gear-' + gid + '.png"></span>' +
+      return '<li><span class="sf-fd-icon gear" data-img="images/ui/icons/gear/gear-' + gid + '-classic.svg?v=5"></span>' +
         '<b' + (orange ? ' style="color:#c45a12"' : '') + '>' + esc(C && C.gearName ? C.gearName(gid) : ('装备' + gid)) + (orange ? '（橙）' : '') + '</b>' +
         '<i>' + esc(extra) + '</i></li>';
     }).join('') || '<li class="none">（未穿戴）</li>';
@@ -1750,50 +1755,39 @@
     if (!view) return;
     closeArenaHint();
     stopAt(view, ARENA.join);
-    wireClickable(clipOf(view, 'back'), { hover: 2, onFire: () => arenaGo('home') });
+    wireClickable(clipOf(view, 'back'), { hover: 2, onFire: () => leaveArenaMatch() });
     const run = (window.ClassicExtras && ClassicExtras.arenaRun) ? ClassicExtras.arenaRun() : null;
+    if (!run) { arenaGo('rules'); return; }
     paintArenaSeats(view, run);
-    /* 随机匹配 / 决赛 / 季军赛页只展示 3 秒（对齐天梯的「战斗准备中」），随后自动开打；
-     * 初始匹配页不再摆「进入半决赛」按钮，决赛/季军页的结果弹窗也会在 3 秒后自动让位。 */
+    // 赛事页只亮 3 秒就自动开打：半决赛/决赛都不再弹「进入/开始」确认，和天梯一致。
     if (run && !run.busy && !run.settled) scheduleArenaAutoFight(run);
-    if (run && run.matching) return;
-    if (run && !run.matching && window.SfFightResult && window.UI && UI.currentUiMode && UI.currentUiMode() === 'classic') {
-      if (SfFightResult.isOpen()) return;
-      const phase = run.phase, foe = phase === 'final' ? run.finalist : phase === 'third' ? run.consolation : run.foe;
-      const title = phase === 'final' ? '决赛' : phase === 'third' ? '季军赛' : '半决赛';
-      /* 用户 2026-11 口径（与联机版同步）：这一页只留「谁打谁 + 开始/返回」。
-       * 战斗后的原版战果页（局内 7772 那张：经验 + 悬浮物品三格）。 */
-      SfFightResult.open({ kind: 'arena', title, neutral: phase === 'semi', win: phase === 'semi' ? null : phase !== 'third', player: S(), foe,
-        actions: [{ label: '开始' + title, run: () => { destroy(); ClassicExtras.fightArena(run); } },
-          { label: '返回', run: () => arenaGo('home') }],
-      }).catch(error => { if (window.UI && UI.toast) UI.toast(error.message); });
-      return;
-    }
-    /* 贴底的细提示条（只在赛事页出现，**不进 `menuHost()`**）。
-     * ⚠ 以前这一页用的是 `menuHost()` + 整块 `.sf-arena` 面板：它是按"对手动作菜单"建的
-     *   常驻层，赛事页一离开没人收，战斗画面上就一直挂着那一层（还会压住战果弹窗）——
-     *   现在它自己一个宿主、由 `closeArenaHint()` 在切页/开打时收干净。 */
-    const ui = document.getElementById('ui');
-    if (!ui) return;
-    const host = document.createElement('section');
-    host.className = 'classic-home ssfight-home ssfight-arenahint';
-    host.setAttribute('aria-label', '竞技赛事');
-    host.innerHTML = arenaMatchHtml(run);
-    ui.appendChild(host);
-    arenaHintHost = host;
-    const fight = host.querySelector('[data-m="fight"]');
-    if (fight) fight.addEventListener('click', () => {
-      closeArenaHint();
-      /* 匹配页 → 真正开打：清掉匹配标记，下一场回来才是战果/下一轮弹窗。 */
-      if (run && run.matching) { run.matching = false; if (window.ClassicExtras && ClassicExtras.saveArenaRun) { try { ClassicExtras.saveArenaRun(run); } catch (e) {} } }
-      if (window.ClassicExtras && ClassicExtras.fightArena) { destroy(); ClassicExtras.fightArena(run); }
-    });
-    const back = host.querySelector('[data-m="back"]');
-    if (back) back.addEventListener('click', () => arenaGo('home'));
   }
-  let arenaHintHost = null;
-  /* 竞技场赛事页自动进战斗的等待时间：与天梯「战斗准备中」的 3 秒一致。
-   * 切页、返回、手动点「开始」都会走 `closeArenaHint()` 取消计时，避免离开页面后还开战。 */
+
+  // 升级奖励/三选一/属性点还开着时，竞技场不能自动开下一场：
+  // `clearUiForBattle` 会把升级页和三选一弹窗一起从 #ui 摘掉；存档里的 wsPicks 还在，
+  // 战斗结束后由经典 UI 的待选看门狗补弹。
+  function arenaRewardPending() {
+    try {
+      if (typeof State !== 'undefined') {
+        if (typeof State.pendingWS === 'function' && State.pendingWS() > 0) return true;
+      }
+      if (window.SfLevelUp && typeof SfLevelUp.isOpen === 'function' && SfLevelUp.isOpen()) return true;
+      if (document.querySelector && document.querySelector('.classic-modal-overlay, .ws-choice-dialog')) return true;
+    } catch (e) {}
+    return false;
+  }
+  function promptArenaChoices() {
+    try {
+      if (window.SfLevelUp && typeof SfLevelUp.isOpen === 'function' && SfLevelUp.isOpen()) return;
+      if (window.SfFightResult && typeof SfFightResult.isOpen === 'function' && SfFightResult.isOpen()) return;
+      if (typeof State === 'undefined') return;
+      const pending = typeof State.pendingWS === 'function' && State.pendingWS() > 0;
+      if (pending && window.UI && UI.classic && typeof UI.classic.promptLevelUpChoices === 'function') {
+        UI.classic.promptLevelUpChoices();
+      }
+    } catch (e) {}
+  }
+
   const ARENA_AUTO_FIGHT_MS = 3000;
   let arenaAutoTimer = null;
   function cancelArenaAutoFight() {
@@ -1805,85 +1799,156 @@
     const phase = run.phase;
     arenaAutoTimer = setTimeout(() => {
       arenaAutoTimer = null;
-      if (!current || inBattle()) return;
+      if (!current || current.tab !== 'arena' || current.arenaPage !== 'match' || inBattle()) return;
       const CE = window.ClassicExtras;
       if (!CE || !CE.arenaRun || !CE.fightArena) return;
       const live = CE.arenaRun();
-      /* 手动开打 / 已经换阶段 / 已经结算 → 这一拍不再补开一场。 */
-      if (!live || live !== run || live.busy || live.settled || live.phase !== phase) return;
-      if (window.SfFightResult && SfFightResult.destroy) {
-        try { SfFightResult.destroy(); } catch (e) {}
-      }
+
+      if (!live || live.busy || live.settled) return;
+      if (live !== run || live.phase !== phase) { scheduleArenaAutoFight(live); return; }
+      // 先把「匹配中」清掉再等弹窗：否则宝箱 / 升级弹窗一直开着时，整页会永远停在匹配动画。
+      // ⚠ 这里不再重画赛事页：临开打前整页重建会顿一下，而这一页马上就会被战斗页盖住。
       if (live.matching) {
         live.matching = false;
         if (CE.saveArenaRun) { try { CE.saveArenaRun(live); } catch (e) {} }
       }
+      if (arenaRewardPending()) { scheduleArenaAutoFight(live); return; }
+      if (window.SfFightResult && SfFightResult.destroy) {
+        try { SfFightResult.destroy(); } catch (e) {}
+      }
       closeArenaHint();
-      destroy();
+      // 不要 `destroy()`：撕掉挑战页后 `#ui` 只剩空壳，战斗素材加载的整段时间都会露绿底。
+      // `fightArena` 自己会 `holdPageForBattle()`，战斗页挂好后再由 `SfFight` 清屏。
       CE.fightArena(live);
     }, ARENA_AUTO_FIGHT_MS);
   }
+
   function closeArenaHint() {
     cancelArenaAutoFight();
-    if (arenaHintHost && arenaHintHost.parentNode) arenaHintHost.parentNode.removeChild(arenaHintHost);
-    arenaHintHost = null;
   }
-  /** 竞技场赛事页的四个席位（原版 `showRacing2` 摆 `join1..4`）。
-   *  所以只填"玩家 + 已确定的对手"，其余留空位 —— 不编服务端才会有的对手数据。 */
+  // 匹配页的“返回菜单”不是普通导航：报名费在报名时已经扣掉，离开等于弃赛。
+  // 确认框复用原版 4421（与报名确认同一个框），不另做 DOM。
+  const ARENA_TICKET = ['英雄帖', '勇气徽章', '召唤证'];
+  const ARENA_LEAVE_TEXT = '返回上一界面会放弃本场比赛：\n报名消耗的30体力或入场券\n（{ticket}）不会退还，\n本场奖励也不会结算。\n确定要返回吗？';
+  let arenaLeavePending = false;
+  function arenaLeaveText(run) {
+    const ticket = ARENA_TICKET[Math.max(0, Math.min(2, Number(run && run.kind) || 0))];
+    return ARENA_LEAVE_TEXT.replace('{ticket}', ticket);
+  }
+  function resumeArenaMatchCountdown() {
+    if (!current || current.tab !== 'arena' || current.arenaPage !== 'match' || inBattle()) return;
+    const CE = window.ClassicExtras;
+    const run = CE && CE.arenaRun ? CE.arenaRun() : null;
+    if (run) scheduleArenaAutoFight(run);
+  }
+  function leaveArenaMatch() {
+    if (arenaLeavePending || !current) return;
+    const page = current;
+    const CE = window.ClassicExtras;
+    const run = CE && CE.arenaRun ? CE.arenaRun() : null;
+    if (!run) { arenaGo('home'); return; }
+    // 确认期间必须停掉自动开打，否则 3 秒一到会在弹窗背后开战。
+    cancelArenaAutoFight();
+    const stillHere = () => !!(page && current === page && current.tab === 'arena' && current.arenaPage === 'match');
+    const text = arenaLeaveText(run);
+    const accept = () => {
+      if (arenaLeavePending) return;
+      arenaLeavePending = true;
+      const done = () => {
+        arenaLeavePending = false;
+        if (stillHere()) arenaGo('home');
+      };
+      const failed = (e) => {
+        arenaLeavePending = false;
+        if (!stillHere()) return;
+        if (window.UI && UI.toast) {
+          UI.toast('放弃比赛失败：' + ((window.Online && Online.errText) ? Online.errText(e) : ((e && e.message) || '请重试')));
+        }
+        resumeArenaMatchCountdown();
+      };
+      if (!CE || !CE.abandonArenaRun) { failed(new Error('弃赛入口不可用')); return; }
+      let p;
+      try { p = CE.abandonArenaRun(); } catch (e) { failed(e); return; }
+      Promise.resolve(p).then(done, failed);
+    };
+    const fallback = () => {
+      if (!stillHere()) return;
+      const C = window.UI && UI.classic;
+      if (!C || !C.modal) { resumeArenaMatchCountdown(); return; }
+      C.modal('离开竞技场', '<p>' + esc(text).replace(/\n/g, '<br>') + '</p>', [
+        { label: '确定', run: accept },
+        { label: '返回', cls: 'muted', run: resumeArenaMatchCountdown },
+      ], { small: true });
+    };
+    try {
+      Promise.resolve(openOriginalConfirm({ label: '离开竞技场', text, accept, cancel: resumeArenaMatchCountdown, swapButtons: true, extraGap: 20 }))
+        .then((view) => { if (!view) fallback(); })
+        .catch(fallback);
+    } catch (e) { fallback(); }
+  }
+  // 竞技场赛事页的四个席位（原版 `showRacing2` 摆 `join1..4`，写 `name` / `level` / `cup.rate`）。
+  // 所以只填"玩家 + 已确定的对手"，其余留空位 —— 不编服务端才会有的对手数据。
+  const ARENA_NAME_SIZE = 11;          // 素材字号 12；小一号才不压头像
+  const ARENA_NAME_DX = 2.5;           // 整体右移，离开左侧头像
+  const ARENA_NAME_WIDTH = 73.5;       // 右移后仍留在 3385 的 76.2 字段框内
+  function setArenaSeatName(clip, name) {
+    if (!clip) return;
+    setText(clip, String(name == null ? '' : name));
+    const R = window.SfRender;
+    if (R && R.layoutText) R.layoutText(clip, { size: ARENA_NAME_SIZE });
+    // 席位只有一行：超宽继续缩字号，折行会压到下面的「今日金杯」。
+    if (R && R.fitTextWidth) R.fitTextWidth(clip, { width: ARENA_NAME_WIDTH, min: 8 });
+    const node = clip.g || clip;
+    if (node && node.querySelectorAll) {
+      for (const t of node.querySelectorAll('text')) {
+        t.setAttribute('x', (Number(t.getAttribute('x')) || 0) + ARENA_NAME_DX);
+      }
+    }
+  }
+  function selfArenaCupToday() {
+    try { return Math.max(0, Number(State.arenaCupToday && State.arenaCupToday()) || 0); } catch (e) { return 0; }
+  }
   function paintArenaSeats(view, run) {
     const s = S() || {};
     const rows = [null, null, null, null];
     if (run) {
       rows[0] = { name: s.name || '我', level: s.level };
-      if (run.phase === 'semi') {
-        rows[1] = run.foe || null;
-        rows[2] = run.finalist || null;
-        rows[3] = run.consolation || null;
-      } else {
-        rows[1] = run.foe || null;
-        rows[2] = (run.phase === 'final' ? run.finalist : run.consolation) || null;
-        rows[3] = run.consolation || null;
-      }
+      rows[1] = run.foe || null;
+      rows[2] = run.finalist || null;
+      rows[3] = run.consolation || null;
     }
     for (let i = 0; i < 4; i++) {
       const card = clipOf(view, 'join' + (i + 1));
       if (!card) continue;
       const who = rows[i];
-      stopAt(card, who ? 1 : 2);                      // 1 = 有人 / 2 = 空位
-      /* 冠军杯子角标（`cup`）：只有"已经赢下最终那场"才配戴，复刻不预判，一律藏掉。 */
-      setVisible(clipOf(card, 'cup'), false);
-      if (!who) continue;
-      setText(clipOf(card, 'name'), String(who.name == null ? '' : who.name));
+      stopAt(card, who ? 1 : 2);
+      const cup = clipOf(card, 'cup');
+      if (!who) { setVisible(cup, false); continue; }
+      setArenaSeatName(clipOf(card, 'name'), who.name);
       setText(clipOf(card, 'level'), String(who.level == null ? '' : who.level));
+      // 今日金杯（原版 `goalCount`）= 今天在这四个座位的竞技场里夺冠得到的杯子（冠军 +1）。
+      // 本人读账号当日累计；AI 补位统一 0。真人快照对手只能由服务端带 `arenaCupToday`，不能拿快照旧值。
+      const cups = i === 0 ? selfArenaCupToday() : Math.max(0, Math.floor(Number(who.arenaCupToday) || 0));
+      if (!cup) continue;
+      stopAt(cup, 1);
+      setVisible(cup, true);
+      const rate = clipOf(cup, 'rate');
+      if (!rate) continue;
+      setText(rate, String(cups));
+      if (window.SfRender && SfRender.fitTextWidth) SfRender.fitTextWidth(rate, { width: 33 });
     }
     const statu = clipOf(view, 'statu');
     if (!statu) return;
-    /* `statu`（7572）是两帧状态精灵：f1 =「匹配对手…」+ 7570 那颗 12 帧省略号动画，
-     * ⚠ 不能用 `setText(statu, …)`：这颗是矢量画稿，没有文本字段，写了也不会显示。 */
+    // `statu`（7572）是两帧状态精灵：f1 =「匹配对手…」，f2 =「竞技即将开始」。
+    // ⚠ 这颗是矢量画稿，没有文本字段，`setText` 写了也不会显示。
+    // ⚠ 不放行里面 7570 的 12 帧省略号动画：赛事页是整页大 SVG，每帧重建会让
+    // WebView 整层重绘，匹配等待时肉眼可见地卡。只停静态帧。
     if (!run) { stopAt(statu, 2); return; }
     stopAt(statu, run.matching ? 1 : 2);
-    if (run.matching) {
-      /* 只放行 7570 这一颗：整页静态策略继续冻着，省略号按 12 帧循环。
-       * 每次 `stopAt(statu, 1)` 可能重建子元件，所以先设策略、再取当前那颗。 */
-      if (statu.setStaticPolicy) statu.setStaticPolicy({ keepIds: ['7570'] });
-      const dot = [...statu.nodes.values()].find((r) => String(r.id) === '7570');
-      if (dot && dot.clip) { dot.clip.__pinFrame = null; dot.clip.playing = true; }
-    }
-  }
-  function arenaMatchHtml(run) {
-    const phase = run ? run.phase : 'semi';
-    const title = phase === 'final' ? '决赛' : phase === 'third' ? '季军赛' : '半决赛';
-    const foe = phase === 'final' ? (run && run.finalist) : phase === 'third' ? (run && run.consolation) : (run && run.foe);
-    return '<div class="sf-arena sf-arena-hint' + (run && run.matching ? ' matching' : '') + '">' +
-      '<b>' + (run && run.matching ? '随机匹配完成 · ' : '') + esc(title) + '</b>' +
-      (foe ? '<span>对手 ' + esc(foe.name) + '　Lv' + esc(foe.level) + '</span>' : '') +
-      '<span>本场不再扣体力</span>' +
-      '<button type="button" class="sf-mbtn main" data-m="fight">' + (run && run.matching ? '进入' : '开始') + esc(title) + '</button>' +
-      '<button type="button" class="sf-mbtn" data-m="back">返回</button>' +
-      '</div>';
   }
   function showArena() {
     const view = current.view;
+    promptArenaChoices();
     const lv = Math.max(1, Math.round(Number((S() || {}).level) || 1));
     const page = current.arenaPage || 'home';
     if (page === 'rules') return showArenaRules();
@@ -1977,6 +2042,17 @@
   /** 天梯榜（`showRank` → 帧 8）：**本赛区榜**。
    *  原版 `rankList.do` 不带参数、由服务端回 `type`（1..6 帧 = 30-39 … 80-90）；
    *  单机版由 `State.rankBoard()` 给出同一形状的数据：本赛区 30/33 个人机 + 玩家自己。 */
+  function rankAwardDialog(body) {
+    const C = window.UI && UI.classic;
+    if (!C || !C.modal) return null;
+    const vector = typeof C.mountVectorButton === 'function';
+    const m = C.modal('天梯奖励', body, vector ? [] : [{ label: '确定', cls: 'gold' }], { small: true });
+    if (vector && m && m.element) {
+      const footer = m.element.querySelector('.modal-buttons');
+      if (footer) C.mountVectorButton(footer, '4399', '确定', () => m.close(), 'gold');
+    }
+    return m;
+  }
   function showArenaLadder() {
     const view = current.view;
     const s = S() || {};
@@ -2018,7 +2094,7 @@
             : '<p class="rank-claim-note">' + esc(r.msg) + '</p>') +
           '<p class="small-label">' + (r.ok ? '每周一 0 点积分减半；赛区前30名且超过至少一个人机即可领取50金杯。' : '每周结算后赛区前30名可领取一次（需要先超过一个人机）。') + '</p>' +
           '</div>';
-        C.modal('天梯奖励', body, [{ label: '知道了', cls: 'gold' }], { small: true });
+        rankAwardDialog(body);
       },
     });
     wireClickable(clipOf(view, 'left'), { hover: 0, onFire: () => {

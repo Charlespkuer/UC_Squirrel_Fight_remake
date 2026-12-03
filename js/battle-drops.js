@@ -24,19 +24,33 @@
   ];
   // Ladder uses the original attribute shard (yellow triangle + ?) and prompt 「请点确定」 instead of 「请点击」;
   // art reference: references/new/ ladder screenshot.
+  const ladderOtherWeight = 7.5 + 22 + 18 + 8 + 8 + 6 * BLUE_MUL;
   const LADDER_POOL = [
-    { id: 51, name: '属性碎片', count: 1, weight: 34 },
-    { id: 46, name: '恶魔果实种子', count: 1, weight: 5 },
+    { id: 51, name: '属性碎片', count: 1, weight: ladderOtherWeight / 99 },
+    { id: 46, name: '恶魔果实种子', count: 1, weight: 7.5 },
     { id: 15, name: '经验', count: 5, weight: 22 },
     { id: 8, name: '金松果', count: 2, weight: 18 },
     { id: 21, name: '技能卷轴', count: 1, weight: 8 },
     { id: 22, name: '武器卷轴', count: 1, weight: 8 },
     { id: 26, name: '蓝色碎片', count: 1, weight: 6 * BLUE_MUL },
   ];
-  const poolFor = (kind) => (kind === 'rank' ? LADDER_POOL : POOL);
-  function plan(random, kind) {
+  function poolFor(kind, level) {
+    if (kind === 'rank') return Number(level) >= 50 ? LADDER_POOL.concat([
+      { id: 77, name: '黑凤凰碎片', count: 1, weight: 0.01 },
+      { id: 78, name: '黑圣熊碎片', count: 1, weight: 0.01 },
+    ]) : LADDER_POOL;
+    if (kind !== 'stage' || Number(level) < 45) return POOL;
+    const total = POOL.reduce((sum, item) => sum + item.weight, 0);
+    const probability = 1 - Math.pow(1 - 0.003, 1 / 3);
+    const weight = probability * total / (1 - probability);
+    return POOL.concat([
+      { id: 101, name: '一级宝石', count: 1, weight: weight * 0.75 },
+      { id: 102, name: '二级宝石', count: 1, weight: weight * 0.25 },
+    ]);
+  }
+  function plan(random, kind, opts) {
     random = random || Math.random;
-    const pool = poolFor(kind);
+    const pool = poolFor(kind, opts && opts.level);
     const offset = Math.round(random() * RULES.jitter), total = pool.reduce((n, p) => n + p.weight, 0);
     return RULES.frames.map((frame, index) => {
       let value = random() * total, reward = pool[pool.length - 1];
@@ -54,8 +68,9 @@
     return { list: arr, lost: lost || null };
   }
   function create(options) {
-    const opts = options || {}, drops = plan(opts.random, opts.kind), collected = [], upgrades = [], awarded = new Set();
+    const opts = options || {}, collected = [], upgrades = [], awarded = new Set();
     const owner = State.state();
+    const drops = plan(opts.random, opts.kind, { level: opts.level == null ? owner && owner.level : opts.level });
     let elapsed = 0, next = 0, active = null, closed = false, button = null, notice = null, noticeUntil = 0;
     const root = opts.root;
     function removeButton() { if (button) button.remove(); button = null; active = null; }
@@ -63,7 +78,7 @@
     const iconSrc = (id) => {
       const classic = window.UI && window.UI.classic;
       if (classic && typeof classic.propIconSrc === 'function') return classic.propIconSrc(id);
-      return 'images/ui/icons/prop/prop-' + id + '.png';
+      return 'images/ui/icons/prop/prop-' + id + '.svg';
     };
     function show(reward) {
       removeButton(); active = reward;

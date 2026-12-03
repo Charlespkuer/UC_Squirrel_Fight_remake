@@ -46,26 +46,6 @@
    * tools/test-extras.cjs 的「四名依次 8/6/4/3」用例守着。 */
   const ARENA_FRAGMENT_SHARDS = [8, 6, 4, 3];
   function addProp(id, count) { const s = State.state(); s.props[id] = (s.props[id] || 0) + count; }
-  /* 金杯商店所有商品共用这一个入口：先验字典 / 装备容量，失败时调用方不得先扣金杯金松果。
-   * 以前每条购买路径各写一份 addProp，生命转化丸的 goodsId 14 缺字典行时就会静默丢件。 */
-  function grantRankGood(item) {
-    if (!item) return { ok: false, msg: '没有这件商品' };
-    const id = Number(item.goodsId);
-    if (String(item.type) === '2') {
-      const s = State.state();
-      if (State.gearCapacity && s.gears.length >= State.gearCapacity()) {
-        return { ok: false, msg: '装备已满（' + s.gears.length + '/' + State.gearCapacity() + '），先卖掉或融合几件' };
-      }
-      return State.addGear(id, State.randomExt(2))
-        ? { ok: true } : { ok: false, msg: '装备数据异常，兑换失败。' };
-    }
-    if (!propMap.getValue(id)) return { ok: false, msg: '道具数据异常：' + (item.name || id) };
-    const count = Math.max(1, Math.floor(Number(item.count) || 1));
-    const s = State.state();
-    s.props[id] = (Number(s.props[id]) || 0) + count;
-    return { ok: true };
-  }
-
   function originalResult(spec) {
     if (!window.SfFightResult || !UI.currentUiMode || UI.currentUiMode() !== 'classic') return false;
     SfFightResult.open(spec).catch(error => { if (C().toast) C().toast('战果界面加载失败：' + error.message); });
@@ -77,9 +57,11 @@
       { label: label || '\u8fd4\u56de', primary: true, run: again },
     ]);
     if (originalResult({ kind: display && display.kind || 'result', title: display && display.title || '战斗结果', win,
-      exp: reward.exp, gold: reward.gold || 0, ups: reward.ups, note: text,
+      exp: reward.exp, gold: reward.gold || 0, goldCup: reward.goldCup || 0, ups: reward.ups, note: text,
+      player: display && display.player, foe: display && display.foe,
+      arenaSubtitle: display && display.arenaSubtitle,
       text: text + '\n经验 +' + reward.exp + '　金松果 +' + (reward.gold || 0) + '\n' + C().upsHtml(reward.ups), actions: buttons })) return;
-    C().modal('\u6218\u6597\u7ed3\u679c', '<div class="extra-result"><strong class="cartoon">' + (win ? '\u80dc\u5229\uff01' : '\u518d\u63a5\u518d\u5389') + '</strong><p>' + esc(text) + '</p><div>\u7ecf\u9a8c +' + reward.exp + '\u3000\u91d1\u677e\u679c +' + (reward.gold || 0) + '</div>' + C().upsHtml(reward.ups) + '</div>', buttons);
+    C().modal(display && display.title || '\u6218\u6597\u7ed3\u679c', '<div class="extra-result"><strong class="cartoon">' + (display && display.arenaSubtitle || (win ? '\u80dc\u5229\uff01' : '\u518d\u63a5\u518d\u5389')) + '</strong><p>' + esc(text) + '</p><div>\u7ecf\u9a8c +' + reward.exp + '\u3000\u91d1\u677e\u679c +' + (reward.gold || 0) + '</div>' + C().upsHtml(reward.ups) + '</div>', buttons);
   }
 
   let arenaRun = null;
@@ -104,6 +86,11 @@
   function clearArenaBusy() {
     if (arenaRun && arenaRun.busy) arenaRun.busy = false;
     return !!arenaRun;
+  }
+  function abandonArenaRun() {
+    arenaRun = null;
+    State.abandonArenaRun();
+    return Promise.resolve(true);
   }
   // 体力药提示：优先用游戏内全局 toast（和别处一致），拿不到就退回弹窗，保证一定看得见。
   function showHint(msg) {
@@ -336,6 +323,22 @@
       if (State.state() !== owner || activeArenaRun() || !arenaAccess(kind)) return;
       const s = owner;
       State.tickEnergy();
+      const levels = [-2, -1, 0, 1].map((delta) => s.level + delta)
+        .filter((level) => level >= 1 && level <= (State.MAX_PLAYER_LEVEL || 90));
+      const foes = [];
+      const snapshots = new Set();
+      for (let i = 0; i < 3; i++) {
+        let foe, key;
+        for (let attempt = 0; attempt < 40; attempt++) {
+          const level = levels[Math.floor(Math.random() * levels.length)];
+          foe = State.genAI(level, '', { levelJitter: 0, statScale: State.RANDOM_FOE_SCALE || 1.08 });
+          key = JSON.stringify(foe);
+          if (!snapshots.has(key)) break;
+        }
+        if (snapshots.has(key)) { alert('生成对手失败，请重新报名。'); return; }
+        snapshots.add(key);
+        foes.push(foe);
+      }
       /* 报名费：体力 30，或（不足时）1 张准入道具 —— 经验场英雄帖(36) / 碎片场勇气徽章(39)，
        * 对应券没有时按现代版兜底用另一张券，最后才喝体力药。重构成「先判定 payArenaEntry、
        * 再一次性扣」：旧写法两段判定都可能被绕过（道具没扣、consumeEnergy 失败却继续往下走）。 */
@@ -352,7 +355,6 @@
         const usedName = propMap.getValue(pay.potionUsed).name;
         showHint('\u4f53\u529b\u4e0d\u8db3\uff0c\u5df2\u81ea\u52a8\u4f7f\u7528 ' + usedName + '\uff08\u4f53\u529b ' + s.energy + '/' + s.maxEnergy + '\uff09\uff0c\u7ee7\u7eed\u53c2\u8d5b');
       }
-      const foes = [State.genAI(s.level, '', { statScale: State.RANDOM_FOE_SCALE || 1.08 }), State.genAI(s.level, '', { statScale: State.RANDOM_FOE_SCALE || 1.08 }), State.genAI(s.level, '', { statScale: State.RANDOM_FOE_SCALE || 1.08 })];
       const other = Sim.simulate(foes[1], foes[2]);
       /* 报名后先看「随机匹配」页：经典模式复用挑战页 7638 的竞技赛事帧，四个席位就是刚抽出来的
        * 三名对手；玩家点「开始半决赛」才真正进战斗。 */
@@ -398,20 +400,18 @@
       if (phase === 'semi') {
         const won = winner === 0;
         run.phase = won ? 'final' : 'third'; saveArenaRun(run);
-        const gem = won ? State.rollGemDrop(15) : null;
-        if (gem) State.save();
+
         const opponent = won ? run.finalist : run.consolation, title = won ? '\u664b\u7ea7\u51b3\u8d5b' : '\u4e89\u593a\u5b63\u519b';
         arena();
         arenaMatchPage();
         /* C().modal(...) 必须包一层 try：下面调的 arenaMatchPage() 会重画竞技场页，一旦那步抛异常
          * 这里也会挂掉 —— 玩家看到的就是「战斗结束后卡死」；弹窗是唯一能告诉玩家下一步怎么办的东西。 */
         try {
-          /* 这张对局弹窗只写「谁打谁 + 开始/返回」，不写「第二场不扣体力 / 本轮进度保留」这类进度说明；
-           * 宝石照原样单独写一行（它是这一场真的拿到的东西）。 */
+          /* 这张对局弹窗只写「谁打谁 + 开始/返回」，不写「第二场不扣体力 / 本轮进度保留」这类进度说明。 */
           if (originalResult({ kind: 'arena', title, win: won, player: State.state(), foe: opponent,
-            text: gem ? '获得 ' + gem.name + ' ×1。' : '',
+            text: '',
             actions: [{ label: won ? '开始决赛' : '开始季军赛', run: () => fightArena(run) }, { label: '稍后继续', run: arena }] })) return;
-          C().modal(title, '<div class="extra-finalist">' + image('images/ui/characters/squirrel-classic.png', '\u4e0b\u4e00\u573a\u5bf9\u624b') + '<div><h3>' + (won ? '\u534a\u51b3\u8d5b\u83b7\u80dc\uff01' : '\u8fd8\u6709\u5b63\u519b\u8d5b\uff0c\u7ee7\u7eed\u52a0\u6cb9\uff01') + '</h3><p>\u4e0b\u4e00\u573a\u5bf9\u624b\uff1a' + esc(opponent.name) + '<br>\u7b49\u7ea7 ' + opponent.level + '</p></div></div>' + (gem ? note('\u83b7\u5f97 ' + gem.name + ' \u00d71\uff01') : ''), [{ label: won ? '\u5f00\u59cb\u51b3\u8d5b' : '\u5f00\u59cb\u5b63\u519b\u8d5b', run: () => fightArena(run) }, { label: '\u7a0d\u540e\u7ee7\u7eed', cls: 'muted', run: arena }]);
+          C().modal(title, '<div class="extra-finalist">' + image('images/ui/characters/squirrel-classic.png', '\u4e0b\u4e00\u573a\u5bf9\u624b') + '<div><h3>' + (won ? '\u534a\u51b3\u8d5b\u83b7\u80dc\uff01' : '\u8fd8\u6709\u5b63\u519b\u8d5b\uff0c\u7ee7\u7eed\u52a0\u6cb9\uff01') + '</h3><p>\u4e0b\u4e00\u573a\u5bf9\u624b\uff1a' + esc(opponent.name) + '<br>\u7b49\u7ea7 ' + opponent.level + '</p></div></div>', [{ label: won ? '\u5f00\u59cb\u51b3\u8d5b' : '\u5f00\u59cb\u5b63\u519b\u8d5b', run: () => fightArena(run) }, { label: '\u7a0d\u540e\u7ee7\u7eed', cls: 'muted', run: arena }]);
         } catch (e) { if (window.__errs) window.__errs.push('arena modal: ' + (e && e.message)); }
         return;
       }
@@ -442,7 +442,8 @@
       const exp = boosted.exp;
       if (shards) addProp(26, shards);
       if (hatch) { const st = State.state(); st.hatchPoint = Math.max(0, (Number(st.hatchPoint) || 0) + hatch); }
-      const gem = winner === 0 ? State.rollGemDrop(15) : null;
+      const gem = State.rollGemDrop(3);
+      const goldCup = position === 0 ? State.awardArenaCup(1) : 0;
       const ups = boosted.ups;
       if (baseExp) State.tickPropStates({ kind: 'exp' });   // 经验丸只按「发过经验的场次」扣
       const boostNote = boostPct ? '\uff08\u542b\u7ecf\u9a8c\u4e38 +' + boostPct + '%\uff09' : '';
@@ -454,7 +455,11 @@
        * ⚠ 不要再调 arenaMatchPage()：那是「回赛事页」，正是要避开的四个空席位那一屏。 */
       arenaRules();   // 战果弹窗放回**有「开始竞技」的规则页**（7638 第 4 帧），不回竞技场首屏
       const backHome = () => arenaRules();
-      outcome(winner === 0, { exp, gold: 0, ups, hatch }, '获得' + ['冠军', '亚军', '季军', '第四名'][position] + '！' + (hatch ? '孵化点 ×' + hatch + '。' : (shards ? '蓝色碎片 ×' + shards + (exp ? '、经验 ' + exp + boostNote : '') + '。' : '奖励' + exp + '经验' + boostNote + '。')) + (gem ? '获得 ' + gem.name + ' ×1！' : '') + buffTail, backHome, '返回竞技场');
+      const arenaSubtitle = '获得' + ['冠军', '亚军', '季军', '第四名'][position] + '！';
+      const rewardText = (hatch ? '孵化点 ×' + hatch + '。' : (shards ? '蓝色碎片 ×' + shards + (exp ? '、经验 ' + exp + boostNote : '') + '。' : '奖励' + exp + '经验' + boostNote + '。')) +
+        (goldCup ? '金杯 ×' + goldCup + '。' : '') + (gem ? '获得 ' + gem.name + ' ×1！' : '') + buffTail;
+      outcome(winner === 0, { exp, gold: 0, goldCup, ups, hatch }, rewardText, backHome, '返回竞技场', [],
+        { kind: 'arena', title: arenaSubtitle, arenaSubtitle, player: State.state(), foe });
     } }).catch(interrupted);
   }
 
@@ -472,79 +477,14 @@
     return Math.max(1, Math.min(top, Math.round(
       RANK_LEVEL_BASE + Math.max(0, (Number(integral) || 0) - RANK_INTEGRAL_BASE) / RANK_INTEGRAL_PER_LEVEL)));
   }
-  function rankWeekKey() {
-    const d = new Date(Date.now());
-    d.setDate(d.getDate() - (d.getDay() + 6) % 7);      // 周一为一周起点
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-  }
-  /* 月度 key 必须用真实日历月，不能用 localDate()：后者有 12 点换日，会在月末中午提前跳到下个月。
-   * 固定 Asia/Shanghai，保证每月 1 号 0 点重置。 */
-  function rankMonthKey() {
-    try {
-      const parts = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit',
-      }).formatToParts(new Date(Date.now()));
-      const get = (type) => (parts.find((p) => p.type === type) || {}).value || '';
-      return get('year') + '-' + get('month');
-    } catch (_) {
-      const d = new Date(Date.now() + 8 * 3600000); // 固定 Asia/Shanghai（UTC+8，无夏令时）
-      return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
-    }
-  }
-  function refreshRankShopDay() {
-    const s = State.state();
-    if (!s) return;
-    let dirty = false;
-    const week = rankWeekKey(), month = rankMonthKey();
-    if (!s.rankPurchaseTotals || typeof s.rankPurchaseTotals !== 'object' || Array.isArray(s.rankPurchaseTotals)) { s.rankPurchaseTotals = {}; dirty = true; }
-    if (!s.rankMonthPurchases || typeof s.rankMonthPurchases !== 'object' || Array.isArray(s.rankMonthPurchases)) { s.rankMonthPurchases = {}; dirty = true; }
-    /* 两套狂战的月度账：首次升级时把本周已经买过的件数搬进本月账（避免白送一次）；
-     * 之后每月 1 号 0 点整月清空。 */
-    if (!s.rankPurchaseMonth) {
-      /* 只有「本周周一已经在本月」时才把周账搬进本月账；跨月的那一周可能含上个月的购买，
-       * 不能算到本月（宁可不拦，也不要误拦）。 */      const weekStart = String(s.rankPurchaseWeek || '');
-      const sameMonthWeek = !weekStart || weekStart >= month + '-01';
-      for (const id of RANK_MONTHLY_LIMIT_GOODS) {
-        const old = sameMonthWeek ? Math.max(0, Math.floor(Number(s.rankPurchases && s.rankPurchases[id]) || 0)) : 0;
-        if (old > 0) s.rankMonthPurchases[id] = Math.max(old, Math.floor(Number(s.rankMonthPurchases[id]) || 0));
-      }
-      s.rankPurchaseMonth = month;
-      dirty = true;
-    } else if (s.rankPurchaseMonth !== month) {
-      s.rankMonthPurchases = {};
-      s.rankPurchaseMonth = month;
-      dirty = true;
-    }
-    /* 旧档没有账号累计账：把本周已经买过的永久属性丸搬进累计账，至少不会因为改版
-     * 让已经买过的人再白拿一个（更早的周次没有记录，无法回溯）。 */    for (const id of RANK_ACCOUNT_LIMIT_GOODS) {
-      const old = Math.max(0, Math.floor(Number(s.rankPurchases && s.rankPurchases[id]) || 0));
-      if (old > 0) s.rankPurchaseTotals[id] = Math.max(old, Math.floor(Number(s.rankPurchaseTotals[id]) || 0));
-    }
-    // 旧档只有按天标记（rankPurchaseDay）：换成按周后第一次打开清空即可。
-    if (s.rankPurchaseWeek !== week || !s.rankPurchases || typeof s.rankPurchases !== 'object' || Array.isArray(s.rankPurchases)) {
-      s.rankPurchases = {};
-      s.rankPurchaseWeek = week;
-      if (s.rankPurchaseDay !== undefined) delete s.rankPurchaseDay;
-      dirty = true;
-    }
-    if (dirty) State.save();
-  }
-  /* 两套狂战（goods 11-14 第一套 / 20-23 第二套）：每月限兑 1 次，每月 1 号 0 点（Asia/Shanghai）重置。 */
-  const RANK_MONTHLY_LIMIT_GOODS = Object.freeze([11, 12, 13, 14, 20, 21, 22, 23]);
-  /* 力/敏/速/血永久丸（goods 7~10）与魔法袋（19）都是账号级限购 1（原版 timesLimit）：
-   * 走 rankPurchaseTotals（不随周重置），上限就是字典里的 timesLimit；魔法袋见 gamedata 的 EXTRA_RANK_GOODS。 */
-  const RANK_ACCOUNT_LIMIT_GOODS = Object.freeze([7, 8, 9, 10, 19]);
-  function rankLimitInfo(goods) {
-    const item = goods || {};
-    const s = State.state() || {};
-    const id = String(item.id);
-    const account = RANK_ACCOUNT_LIMIT_GOODS.includes(Number(item.id));
-    const monthly = RANK_MONTHLY_LIMIT_GOODS.includes(Number(item.id));
-    const limit = Math.max(0, Math.floor(Number(item.timesLimit) || 0));
-    const bag = monthly ? (s.rankMonthPurchases || {}) : account ? (s.rankPurchaseTotals || {}) : (s.rankPurchases || {});
-    const bought = Math.max(0, Math.floor(Number(bag[id]) || 0));
-    return { account, monthly, limit, bought, remaining: limit > 0 ? Math.max(0, limit - bought) : Infinity,
-      month: monthly ? String(s.rankPurchaseMonth || '') : '' };
+  function rankWeekKey() { return State.rankWeekKey(); }
+  function rankMonthKey() { return State.rankMonthKey(); }
+  function refreshRankShopDay() { return State.refreshRankShopDay(); }
+  function rankLimitInfo(goods) { return State.rankLimitInfo(goods || {}); }
+  function rankLimitText(lim) {
+    if (!(lim.limit > 0)) return '';
+    if (lim.stat) return '力/敏/速/血共用累计额度 ' + lim.limit + ' 次（已兑 ' + lim.bought + '，剩 ' + lim.remaining + '）';
+    return (lim.monthly ? '每月限兑 ' : '每周限兑 ') + lim.limit + ' 次（已兑 ' + lim.bought + '）';
   }
   function rank() {
     // 经典模式的天梯页由挑战页原版帧负责，不再落回复刻自研的 DOM 天梯页。
@@ -738,10 +678,11 @@
   }
   /* 经典金杯商店的数据出口：先刷新一次按周限兑，再返回全部商品。版面交给 ui-challenge.js 的
    * 原版 7638 第 9 帧（3 件/页，照 showGoodsShop），这里不画页、也不复制价格/积分/周限。 */
+  function rankGoodsOf(id) { return State.rankGoodsOf(id); }
   function rankGoodsList() {
     refreshRankShopDay();
     const goods = [];
-    rankgoodsMap.each((id, item) => goods.push(item));
+    rankgoodsMap.each((id, item) => goods.push(rankGoodsOf(id) || item));
     return goods;
   }
   /* 经典金杯商店的兑换确认：原版 buyGoodsWin 的等价物（经典弹窗 + 扣金杯/金松果）；
@@ -753,17 +694,16 @@
     /* 天梯积分每周一 0 点减半：先过一遍周检查，避免拿上周的分过门槛。 */
     if (State.rankSyncWeek) State.rankSyncWeek();
     refreshRankShopDay();
-    const item = rankgoodsMap.getValue(String(goodsId)) || rankgoodsMap.getValue(Number(goodsId));
+    const item = rankGoodsOf(goodsId);
     if (!item) return;
     const needCup = Number(item.cup) || 0, needGold = Number(item.gold) || 0, needIntegral = Number(item.integral) || 0;
     const lim = rankLimitInfo(item);
     if (Number(s.integral) < needIntegral) { alert('天梯积分尚未达到兑换要求。'); return; }
     if (Number(s.goldCup) < needCup || Number(s.goldPoint) < needGold) { alert('金杯或金松果不足。'); return; }
     if (lim.limit > 0 && lim.bought >= lim.limit) {
-      alert(lim.monthly
-        ? '该奖励本月只能兑换 ' + lim.limit + ' 次，下个月 1 号 0 点重置。'
-        : lim.account
-          ? '该奖励每个账号累计只能兑换 ' + lim.limit + ' 次，已经兑换完了。'
+      alert(lim.stat
+        ? '力/敏/速/血永久兑换的累计次数已用完（共 ' + lim.limit + ' 次），下个月 1 号 0 点再增加 2 次。'
+        : lim.monthly ? '该奖励本月只能兑换 ' + lim.limit + ' 次，下个月 1 号 0 点重置。'
           : '该奖励本周的兑换次数已用完，下周一重置后可再兑换。');
       return;
     }
@@ -775,26 +715,14 @@
         '<p>' + esc(item.remark || '') + '</p>' +
         '<p>需要：<span class="rank-price rank-price-detail"><span class="rank-price-part"><b>' + needCup + '</b>' + C().icon('prop', 40) + '</span><span class="rank-price-part"><b>' + needGold + '</b>' + C().goldIcon() + '</span></span></p>' +
         '<p class="small-label">积分要求 ' + needIntegral +
-          (lim.limit > 0 ? ' · ' + (lim.monthly ? '每月限兑 ' : lim.account ? '账号限购 ' : '每周限兑 ') + lim.limit + ' 次（已' + (lim.account ? '购 ' : '兑 ') + lim.bought + '）' : '') + '</p>' +
+          (lim.limit > 0 ? ' · ' + rankLimitText(lim) : '') + '</p>' +
       '</div></div>',
       [{ label: '返回', cls: 'muted' }, { label: '确认兑换', cls: 'gold', run: () => {
         if (redeemed || State.state() !== s) return;
-        refreshRankShopDay();
-        const lim2 = rankLimitInfo(item);
-        if (lim2.limit > 0 && lim2.bought >= lim2.limit) {
-          alert(lim2.monthly ? '该奖励本月只能兑换 ' + lim2.limit + ' 次，下个月 1 号 0 点重置。'
-            : lim2.account ? '该奖励每个账号累计只能兑换 ' + lim2.limit + ' 次，已经兑换完了。' : '该奖励本周的兑换次数已用完。');
-          return;
-        }
-        if (Number(s.goldCup) < needCup || Number(s.goldPoint) < needGold) { alert('金杯或金松果不足。'); return; }
-        const grant = grantRankGood(item);
-        if (!grant.ok) { alert(grant.msg); return; }
+        const r = State.rankBuy(item.id);
+        if (!r.ok) { alert(r.msg); return; }
         redeemed = true;
-        s.goldCup -= needCup; s.goldPoint -= needGold;
-        const bag = lim2.monthly ? s.rankMonthPurchases : lim2.account ? s.rankPurchaseTotals : s.rankPurchases;
-        bag[item.id] = (bag[item.id] || 0) + 1;
-        State.save();
-        C().toast('兑换成功：' + item.name);
+        C().toast(r.msg);
         if (typeof onDone === 'function') onDone();
       } }], { small: true });
   }
@@ -810,36 +738,26 @@
     const s = State.state();
     if (s.level < 30) { alert('\u5929\u68af\u5546\u5e97\u9700\u8981\u8fbe\u523030\u7ea7\u3002'); return; }
     refreshRankShopDay();
-    const goods = []; rankgoodsMap.each((id, item) => goods.push(item));
+    const goods = rankGoodsList();
     const total = Math.ceil(goods.length / 6); pg = Math.max(0, Math.min(pg || 0, total - 1));
     const selected = goods.slice(pg * 6, pg * 6 + 6);
     const limitOf = (item) => {
       const lim = rankLimitInfo(item);
-      return lim.limit > 0 ? (lim.monthly ? '每月限兑 ' : lim.account ? '账号限购 ' : '每周限兑 ') + lim.limit + ' 次（已' + (lim.account ? '购 ' : '兑 ') + lim.bought + '）' : '';
+      return rankLimitText(lim);
     };
-    const p = C().page('bag', 'shop', '<div class="extra-shop-balance">\u91d1\u676f ' + s.goldCup + '\u3000\u91d1\u677e\u679c ' + s.goldPoint + '\u3000\u79ef\u5206 ' + s.integral + '</div><div class="extra-shop-grid">' + selected.map(item => '<button class="extra-shop-item" data-goods="' + item.id + '">' + (item.type === '2' ? image('images/ui/icons/gear/gear-' + item.goodsId + '.png', item.name) : C().icon('prop', +item.goodsId)) + '<b>' + esc(item.name) + '</b><span>' + item.cup + '\u91d1\u676f + ' + item.gold + '\u91d1\u677e\u679c</span><small>\u79ef\u5206\u9700 ' + item.integral + (limitOf(item) ? ' \u00b7 ' + limitOf(item) : '') + '</small></button>').join('') + '</div><div class="extra-pagination">' + button('\u4e0a\u4e00\u9875', 'rank-shop-prev', 'tiny muted') + '<span>' + (pg + 1) + '/' + total + '</span>' + button('\u4e0b\u4e00\u9875', 'rank-shop-next', 'tiny muted') + '</div>', { cls: 'extra-board extra-cup-shop' });
+    const p = C().page('bag', 'shop', '<div class="extra-shop-balance">\u91d1\u676f ' + s.goldCup + '\u3000\u91d1\u677e\u679c ' + s.goldPoint + '\u3000\u79ef\u5206 ' + s.integral + '</div><div class="extra-shop-grid">' + selected.map(item => '<button class="extra-shop-item" data-goods="' + item.id + '">' + (item.type === '2' ? image(C().gearIconSrc ? C().gearIconSrc(item.goodsId) : 'images/ui/icons/gear/gear-' + item.goodsId + '-classic.svg?v=5', item.name) : C().icon('prop', +item.goodsId)) + '<b>' + esc(item.name) + '</b><span>' + item.cup + '\u91d1\u676f + ' + item.gold + '\u91d1\u677e\u679c</span><small>\u79ef\u5206\u9700 ' + item.integral + (limitOf(item) ? ' \u00b7 ' + limitOf(item) : '') + '</small></button>').join('') + '</div><div class="extra-pagination">' + button('\u4e0a\u4e00\u9875', 'rank-shop-prev', 'tiny muted') + '<span>' + (pg + 1) + '/' + total + '</span>' + button('\u4e0b\u4e00\u9875', 'rank-shop-next', 'tiny muted') + '</div>', { cls: 'extra-board extra-cup-shop' });
     back(p, rank, '\u8fd4\u56de\u5929\u68af\u8d5b');
     on(p, 'rank-shop-prev', () => rankShop(Math.max(0, pg - 1)));
     on(p, 'rank-shop-next', () => rankShop(Math.min(total - 1, pg + 1)));
     p.querySelectorAll('[data-goods]').forEach(element => element.onclick = () => {
-      const item = rankgoodsMap.getValue(element.dataset.goods);
+      const item = rankGoodsOf(element.dataset.goods);
       let redeemed = false;
       C().modal('\u91d1\u676f\u5151\u6362', '<p>\u5151\u6362\u3010' + esc(item.name) + '\u3011</p><p>' + esc(item.remark) + '</p><p>\u9700\u8981\uff1a' + item.cup + '\u91d1\u676f\u3001' + item.gold + '\u91d1\u677e\u679c\uff0c\u79ef\u5206\u8fbe\u5230' + item.integral + '\u3002</p>', [{ label: '\u786e\u8ba4\u5151\u6362', run: () => {
         if (redeemed || State.state() !== s) return;
-        refreshRankShopDay();
-        if (s.integral < +item.integral) { alert('\u5929\u68af\u79ef\u5206\u5c1a\u672a\u8fbe\u5230\u5151\u6362\u8981\u6c42\u3002'); return; }
-        if (s.goldCup < +item.cup || s.goldPoint < +item.gold) { alert('\u91d1\u676f\u6216\u91d1\u677e\u679c\u4e0d\u8db3\u3002'); return; }
-        const lim = rankLimitInfo(item);
-        if (lim.limit > 0 && lim.bought >= lim.limit) {
-          alert(lim.monthly ? '\u8be5\u5956\u52b1\u672c\u6708\u53ea\u80fd\u5151\u6362 ' + lim.limit + ' \u6b21\uff0c\u4e0b\u4e2a\u6708 1 \u53f7 0 \u70b9\u91cd\u7f6e\u3002' : lim.account ? '\u8be5\u5956\u52b1\u6bcf\u4e2a\u8d26\u53f7\u7d2f\u8ba1\u53ea\u80fd\u5151\u6362 ' + lim.limit + ' \u6b21\uff0c\u5df2\u7ecf\u5151\u6362\u5b8c\u4e86\u3002' : '\u8be5\u5956\u52b1\u672c\u5468\u7684\u5151\u6362\u6b21\u6570\u5df2\u7528\u5b8c\uff0c\u4e0b\u5468\u4e00\u91cd\u7f6e\u540e\u53ef\u518d\u5151\u6362\u3002');
-          return;
-        }
-        const grant = grantRankGood(item);
-        if (!grant.ok) { alert(grant.msg); return; }
+        const r = State.rankBuy(item.id);
+        if (!r.ok) { alert(r.msg); return; }
         redeemed = true;
-        s.goldCup -= +item.cup; s.goldPoint -= +item.gold;
-        const bag = lim.monthly ? s.rankMonthPurchases : lim.account ? s.rankPurchaseTotals : s.rankPurchases;
-        bag[item.id] = (bag[item.id] || 0) + 1; State.save(); C().toast('\u5151\u6362\u6210\u529f\uff1a' + item.name); rankShop(pg);
+        C().toast(r.msg); rankShop(pg);
       } }, { label: '\u8fd4\u56de', cls: 'muted' }], { small: true });
     });
   }
@@ -1411,7 +1329,6 @@
     '\u6635\u79f0\u4ee5\u5c0a\u8d35\u6807\u8bc6\u5c55\u793a\uff0c\u5f70\u663e\u8eab\u4efd',
     '\u9996\u6b21\u5f00\u901a\uff0c\u6c38\u4e45\u8d60\u90016\u4e2a\u88c5\u5907\u683c\u5b50',
     '\u5e08\u5085\u5982\u679c\u662fVIP\uff0c\u5f92\u5f1f\u6bcf\u5929\u767b\u9646\u5c06\u989d\u5916\u83b7\u5f975-15\u4e2a\u91d1\u677e\u679c',
-    '\u4e3b\u52a8\u6311\u6218VIP\u73a9\u5bb6\u6240\u5f97\u7ecf\u9a8c\u4e0a\u6da830%',
     '\u4f53\u529b\u4e0a\u9650 +60\uff08\u5f53\u524d\u7b49\u7ea7\u4e0a\u9650\u4e4b\u4e0a\uff09',
   ];
   function vip() {
@@ -1452,6 +1369,6 @@
      * 当前这轮的赛事快照，以及「打下一场」的入口。 */
     arenaRun: () => activeArenaRun(), saveArenaRun, fightArena: (run) => fightArena(run || activeArenaRun()),
     /* 回到赛事页时抹掉"打了一半"的 `busy`（见 `clearArenaBusy` 的注释）。 */
-    clearArenaBusy,
+    clearArenaBusy, abandonArenaRun,
     rankFoeLevel, rankFoeExpectLevel, claimRankCup };
 })();

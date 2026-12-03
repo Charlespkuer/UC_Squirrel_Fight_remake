@@ -2576,8 +2576,7 @@
       const lv = g ? Math.max(1, Number(g.ext) || 1) : 0;
       const gearImg = g
         ? ((C && typeof C.iconSrc === 'function') ? C.iconSrc('gear', Number(g.id))
-          : (([201, 202, 203, 204].includes(Number(g.id))) ? 'images/ui/icons/gear/gear-' + Number(g.id) + '-classic.svg'
-            : 'images/ui/icons/gear/gear-' + Number(g.id) + '.png'))
+          : 'images/ui/icons/gear/gear-' + Number(g.id) + '-classic.svg?v=5')
         : '';
       return '<li class="' + (g ? '' : 'none') + '">' +
         '<span class="sf-fd-icon gear" data-img="' + gearImg + '"></span>' +
@@ -3510,6 +3509,8 @@
       const cell = clipOf(view, 'c' + (i + 1));
       const back = clipOf(view, 'cBack' + (i + 1));
       const g = picked[i];
+      SfRender.nudge(cell, 0, -4);
+      SfRender.nudge(back, 0, -4);
       if (cell && cell.detachAll) {
         cell.detachAll();
         if (g) {
@@ -3544,13 +3545,15 @@
     /* 先切 `mc_tips` 的帧，再改写它的提示：3 件齐时帧 3 自带「材料满足条件，可以进行融合」，
      * 此时不能再补默认的「请先放入3件同品质装备」；0~2 件时才用通用提示替换原稿的蓝/紫/橙文案。 */
     rewriteFusionPrompt(view, picked.length >= 3 ? '' : '请先放入3件同品质装备');
+    const rate = [...view.nodes.values()].find((entry) => entry.id === '4614');
+    if (rate) SfRender.nudge(rate.node, 0, -2.5);
     const cost = clipOf(view, 'mergeCost');
     if (cost) {
       stopAt(cost, 1);
       const q = picked.length ? Number(picked[0].quality) : 0;
       const line = picked.length ? (fusionCostOf(q) + '金松果') : '';
       const field = cost.byName ? cost.byName('cost') : null;
-      if (field) setTextByName(cost, 'cost', line);
+      if (field) { setTextByName(cost, 'cost', line); SfRender.nudge(field, 0, -2.5); }
     }
   }
   function wireFusionWork(view) {
@@ -3795,11 +3798,16 @@
     const picked = sel.map((k) => all.find((g) => g.key === k)).filter(Boolean);
     const q = picked.length ? Number(picked[0].quality) : 0;
     const cost = fusionCostOf(q);
-    setTextByName(view, 't_tips', '融合即将开始，\n本次需要' + cost + '个金松果。');
+    setTextByName(view, 't_tips', '融合即将开始，\n本次需要' + cost + '个金松果。', { noClip: true });
+    SfRender.nudge(clipOf(view, 't_tips'), -4.8, -11);
     setTextByName(view, 'goal', (FUSION_QUALITY_NAMES[Math.min(5, q + 1)] || '') + '装备　');
     const back = () => { void mountFusionFrame(FUSION_FRAME.work).then(() => { fillFusionWork(fusionPage && fusionPage.view); wireFusionWork(fusionPage && fusionPage.view); }); };
-    wireClickable(clipOf(view, 'b_back'), { hover: 2, onFire: back });
-    wireClickable(clipOf(view, 'b_ok'), {
+    const backButton = clipOf(view, 'b_back');
+    const okButton = clipOf(view, 'b_ok');
+    SfRender.nudge(backButton, -100, 0);
+    SfRender.nudge(okButton, 110, 0);
+    wireClickable(backButton, { hover: 2, onFire: back });
+    wireClickable(okButton, {
       hover: 2, press: 2,
       onFire: () => {
         const keys = fusionSelected().slice();

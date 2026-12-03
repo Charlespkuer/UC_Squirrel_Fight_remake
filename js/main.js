@@ -479,6 +479,16 @@
     window.__ssdzEnterBackground = enterBackground;
     window.__ssdzEnterForeground = enterForeground;
     window.__ssdzRelayout = relayoutNow;
+    window.__ssdzRepairSurface = () => {
+      try { repaintCssBackgrounds(); } catch (e) {}
+      try { if (window.SfRender && SfRender.repaintRaster) SfRender.repaintRaster(); } catch (e) {}
+      try { if (window.Engine && Engine.retryFailedImages) Engine.retryFailedImages(); } catch (e) {}
+      try { fitCanvas(); relayoutNow(); } catch (e) {}
+    };
+    window.__ssdzRenderCompatAuto = () => {
+      setCompatRender('on');
+      try { if (window.UI && UI.toast) UI.toast('画面异常，已切换到兼容渲染，可在设置中切回。'); } catch (e) {}
+    };
     window.__ssdzIsBackgrounded = () => inBackground;
     if (document.addEventListener) {
       document.addEventListener('visibilitychange', () => {
@@ -582,6 +592,24 @@
       if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(start, { timeout: 2000 });
       else start();
     }, 600);
+  }
+
+  function scheduleClassicFightCore() {
+    setTimeout(() => {
+      if (document.hidden) return;
+      try { if (window.SfFight && SfFight.preloadCore) SfFight.preloadCore(); } catch (e) {}
+    }, 600);
+  }
+  function scheduleAnimWarm() {
+    const conn = (window.navigator && navigator.connection) || {};
+    if (conn.saveData || /(^|-)2g/.test(String(conn.effectiveType || ''))) return;
+    const run = () => {
+      if (document.hidden) return;
+      const shown = document.querySelector('#ui .ssfight-home svg, #ui .classic-home');
+      if (!shown) { setTimeout(run, 250); return; }
+      try { if (window.Engine && Engine.warmAnim) Engine.warmAnim(); } catch (e) {}
+    };
+    setTimeout(run, 1500);
   }
 
   async function boot() {
@@ -1055,6 +1083,8 @@
     fitCanvas();
     startHomeScene();
     scheduleBattleAssets();
+    scheduleClassicFightCore();
+    scheduleAnimWarm();
     if (window.SfGuide) { try { SfGuide.onHome(); } catch (e) { if (window.__errs) window.__errs.push('SfGuide home: ' + (e && e.message)); } }
   }
   /** 恢复钩子：只有确实停在首页、且主界面循环已经退出时，才重新起一次 canvas 场景。
@@ -1175,14 +1205,12 @@
       State.applySetBonuses(me);
       try {
         me.pets = State.petTeam ? State.petTeam() : [];
-        if (window.State && State.applyPetBonuses) State.applyPetBonuses(me, me.pets);
       } catch (e) { if (window.__errs) window.__errs.push('pet battle: ' + (e && e.message)); }
     }
     try {
       if (foe && foe.isAI && !Array.isArray(foe.pets) && opts.pets !== false && State.randomPetLoadout) {
         foe.pets = State.randomPetLoadout(foe.level);
       }
-      if (foe && Array.isArray(foe.pets) && State.applyPetBonuses) State.applyPetBonuses(foe, foe.pets);
     } catch (e) { if (window.__errs) window.__errs.push('pet battle: ' + (e && e.message)); }
     mode = 'battle';
     cancelAnimationFrame(rafId);

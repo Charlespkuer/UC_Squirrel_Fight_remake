@@ -119,6 +119,15 @@ test('Android 16 / Adreno 绿屏：原生软件图层逃生口 + 经典主页先
   assert.match(read('css/classic.css'), /\.ssfight-home\.ssfight-home-loading\{[^}]*3182_0\.hd\.jpg/, '占位层必须用原版村庄底图，不能露出现代 canvas 松鼠');
 });
 
+test('绿屏探针仅在前台运行，持续异常先重绘再启用兼容渲染', () => {
+  assert.match(activity, /PixelCopy\.request\(window/);
+  assert.match(activity, /bitmap\.getPixels\(pixels/);
+  assert.match(activity, /greenStrikes < 2/);
+  assert.match(activity, /__ssdzRepairSurface[\s\S]*?applySoftwareRender\(view, true\)/);
+  assert.match(activity, /override fun onPause\(\)[\s\S]{0,100}stopScreenProbe\(\)/);
+  assert.match(mainJs, /window\.__ssdzRenderCompatAuto = \(\) => \{[\s\S]{0,100}setCompatRender\('on'\)/);
+});
+
 test('老 WebView（Android 11 / Chromium 8x）兼容：整屏绝对层不依赖 inset 简写', () => {
   const fsMod = require('node:fs');
   const cssDir = path.join(ROOT, 'css');

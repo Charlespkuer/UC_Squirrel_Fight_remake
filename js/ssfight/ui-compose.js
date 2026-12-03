@@ -156,12 +156,9 @@
   function iconSrc(kind, id) {
     const classic = window.UI && window.UI.classic;
     if (classic && typeof classic.iconSrc === 'function') return classic.iconSrc(kind, id);
-    if (kind === 'gear') {
-      if ([201, 202, 203, 204].includes(Number(id))) return 'images/ui/icons/gear/gear-' + Number(id) + '-classic.svg';
-      return 'images/ui/icons/gear/gear-' + Number(id) + '.png';
-    }
+    if (kind === 'gear') return 'images/ui/icons/gear/gear-' + Number(id) + '-classic.svg?v=5';
     if (classic && typeof classic.propIconSrc === 'function') return classic.propIconSrc(id);
-    return 'images/ui/icons/prop/prop-' + Number(id) + '.png';
+    return 'images/ui/icons/prop/prop-' + Number(id) + '.svg';
   }
 
   function fillPage(view, id) {

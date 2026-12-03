@@ -355,30 +355,29 @@
     if (host.dataset.text === text) return;
     host.dataset.text = text;
     host.style.setProperty('--n', text.length);
-    if (host.classList.contains('plain')) {
-      const u = $('u', host);
-      if (u) u.textContent = text;
-      return;
-    }
-    renderNumbers(host);
+    const u = $('u', host);
+    if (u) u.textContent = text;
   }
   // 原版道具库导出物：无框矢量优先，SWF 没导出的 id 才回退图集 PNG。
   const PROP_SVG_IDS = new Set([
     1, 2, 3, 4, 5, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23,
     24, 25, 26, 28, 29, 30, 31, 32, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
-    47, 48, 49, 50, 79, 82, 87, 90, 101, 102, 103, 104, 105, 106, 107,
+    47, 48, 49, 50, 51, 77, 78, 79, 80, 82, 87, 89, 90, 101, 102, 103, 104, 105, 106, 107,
   ]);
+  const PROP_SVG_REV = new Set([51, 77, 78, 80, 82, 89]);
+  const ICON_BLANK = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E';
   function propIconSrc(id) {
     const n = Number(id);
-    return 'images/ui/icons/prop/prop-' + n + (PROP_SVG_IDS.has(n) ? '.svg' : '.png');
+    if (!PROP_SVG_IDS.has(n)) return ICON_BLANK;
+    return 'images/ui/icons/prop/prop-' + n + '.svg' + (PROP_SVG_REV.has(n) ? '?v=5' : '');
+  }
+  function gearIconSrc(id) {
+    const n = Number(id);
+    return n >= 1 && n <= 288 ? 'images/ui/icons/gear/gear-' + n + '-classic.svg?v=5' : ICON_BLANK;
   }
   function atlasIcon(kind, id, locked, trueForm) {
     const dir = (kind === 'gear' || kind === 'weapon' || kind === 'skill' || kind === 'prop') ? kind : 'misc';
-    // 真·武器用的是素材库里的另一套图：images/ui/icons/weapon/weapon-true-<id>.png
-    if (kind === 'weapon' && trueForm) return 'images/ui/icons/weapon/weapon-true-' + id + (locked ? '-locked' : '') + '.png';
-    if (kind === 'gear' && [201, 202, 203, 204].includes(+id)) {
-      return 'images/ui/icons/gear/gear-' + (+id) + '-classic.svg';
-    }
+    if (kind === 'gear') return gearIconSrc(id);
     if (kind === 'prop') return propIconSrc(id);
     return 'images/ui/icons/' + dir + '/' + kind + '-' + id + (locked ? '-locked' : '') +
       (kind === 'weapon' || kind === 'skill' ? '.svg' : '.png');
@@ -1299,9 +1298,9 @@
   }
   // 勇者外观装备图沿用现代贴图规则：橙/黑沿用同名紫装；无同款可借（怒战/深海/机器猫/圣熊/凤凰）不显示图。
   function heroGearPic(g) {
-    const iconId = gearIconId(g);
+    const iconId = Number(g && g.id);
     if (!(iconId > 0)) return '';
-    return '<img alt="" src="images/ui/icons/gear/gear-' + iconId + '.png" ' +
+    return '<img alt="" src="' + gearIconSrc(iconId) + '" ' +
       'onerror="this.style.display=\'none\'">';
   }
   // 只刷新勇者页立绘与「外观装备 N 件」计数（换装弹窗开着时不重画整页）。
@@ -2907,15 +2906,21 @@
   }
   /* 经典弹窗底栏挂原版矢量按钮（4399 确定 / 4419 取消）：按自身 bbox 收 viewBox，第 1 帧米色、
    * 第 2 帧绿色悬停；挂载失败才退回普通 uc-button，不让弹窗变成没键可点。 */
-  function mountVectorButton(footer, symbol, label, onFire, cls) {
+  function mountVectorButton(footer, symbol, label, onFire, cls, opts) {
     if (!footer) return;
-    const host = document.createElement('div');
+    const o = opts || {};
+    const baseFrame = Math.max(1, Number(o.frame) || 1);
+    const fixedFrame = !!o.fixedFrame;
+    const bundle = o.bundle || 'tags-social-dialog.json';
+    const host = document.createElement(o.decorative ? 'span' : 'div');
     host.className = 'sf-vector-button';
     host.style.visibility = 'hidden';
+    if (o.decorative) host.hidden = true;
     footer.appendChild(host);
+    let mountedView = null;
     const fallback = () => {
       if (host.parentNode) host.remove();
-      if (!footer.isConnected) return;
+      if (o.decorative || !footer.isConnected) return;
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'uc-button ' + (cls || '');
@@ -2924,9 +2929,10 @@
       footer.appendChild(b);
     };
     const mount = () => {
+      if (!host.isConnected) return;
       if (!window.SfRender || !SfRender.mountSymbol) { fallback(); return; }
-      SfRender.mountSymbol(host, symbol, { frame: 1, label: label }).then((view) => {
-        if (!footer.isConnected || !view || !view.g) {
+      SfRender.mountSymbol(host, symbol, { frame: baseFrame, label: label }).then((view) => {
+        if (!host.isConnected || !view || !view.g) {
           if (view) { try { view.destroy(); } catch (e) {} }
           fallback();
           return;
@@ -2941,17 +2947,37 @@
         view.g.setAttribute('viewBox', box.x + ' ' + box.y + ' ' + box.width + ' ' + box.height);
         view.g.setAttribute('preserveAspectRatio', 'xMidYMid meet');
         view.g.style.width = '100%'; view.g.style.height = '100%';
+        mountedView = view;
+        host.style.width = '200px';
+        host.style.height = Math.max(58, Math.round(200 * box.height / box.width * 100) / 100) + 'px';
+        const target = o.decorative ? footer : view.g;
+        const hover = (on) => {
+          if (fixedFrame) return;
+          try { view.gotoAndStop(on ? 2 : baseFrame); } catch (e) {}
+        };
+        target.addEventListener('pointerenter', (event) => {
+          if (!target.disabled && event.pointerType !== 'touch') hover(true);
+        });
+        target.addEventListener('pointerleave', () => hover(false));
+        if (o.decorative) {
+          view.g.setAttribute('aria-hidden', 'true');
+          view.g.removeAttribute('role');
+          view.g.removeAttribute('tabindex');
+          if (window.SfUiMain && SfUiMain.toolkit) SfUiMain.toolkit.freezeDescendants(view);
+          footer.setAttribute('aria-label', label);
+          footer.classList.add('sf-modal-vector-action');
+          if (window.SfUiFeedback) SfUiFeedback.bind(footer, { shell: host });
+          host.hidden = false;
+          host.style.visibility = '';
+          return;
+        }
         view.g.style.pointerEvents = 'auto'; view.g.style.cursor = 'pointer'; view.g.style.outline = 'none';
         view.g.setAttribute('role', 'button');
         view.g.setAttribute('tabindex', '0');
         view.g.setAttribute('aria-label', label);
-        host.style.width = '200px';
-        host.style.height = Math.max(58, Math.round(200 * box.height / box.width * 100) / 100) + 'px';
         host.style.visibility = '';
-        const hover = (on) => { try { view.gotoAndStop(on ? 2 : 1); } catch (e) {} };
         const pressed = (on) => host.classList.toggle('pressed', !!on);
-        view.g.addEventListener('pointerenter', () => hover(true));
-        view.g.addEventListener('pointerleave', () => { hover(false); pressed(false); });
+        view.g.addEventListener('pointerleave', () => pressed(false));
         view.g.addEventListener('pointerdown', (e) => {
           if (e.button != null && e.button !== 0) return;
           pressed(true);
@@ -2964,8 +2990,15 @@
         view.g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') fire(e); });
       }).catch(fallback);
     };
-    if (window.SfRender && SfRender.loadExtra) SfRender.loadExtra('tags-social-dialog.json').catch(() => {}).then(mount);
+    if (window.SfRender && SfRender.loadExtra) SfRender.loadExtra(bundle).catch(() => {}).then(mount);
     else mount();
+    return () => {
+      if (mountedView) {
+        mountedView.destroy();
+        mountedView = null;
+      }
+      host.remove();
+    };
   }
   /* 天使/恶魔果实：一次只显示 1 个随机武技（天使=学会，恶魔=遗忘）；取消也照样消耗果实，
    * 只把该武技记进存档，下次先给没出现过的（见 State.cancelFruitChoice / fruitRoll）。 */
@@ -3134,6 +3167,7 @@
   }
   // 升级奖励统一入口：先处理 30 级支持作者提示，再选三选一武器/技能，最后分配自由属性点；
   function promptLevelUpChoices() {
+    if (window.SfLevelUp && SfLevelUp.isOpen && SfLevelUp.isOpen()) return null;
     if($('.ws-choice-dialog'))return null;
     /* 任何别的经典弹窗还开着都不要叠新的升级弹窗；关掉后 `modal()` 会再调一次。 */
     if($('.classic-modal-overlay'))return null;
@@ -3146,7 +3180,10 @@
       setTimeout(tick, 150);
       return null;
     }
-    if(typeof State.pendingWS==='function'&&State.pendingWS()>0)return wsChoiceDialog();
+    if(typeof State.pendingWS==='function'&&State.pendingWS()>0) {
+      if (window.SfLevelUp && SfLevelUp.sync && SfLevelUp.sync()) return null;
+      return wsChoiceDialog();
+    }
     const r = promptFreePoints();
     if (r) return r;
     /* 升级流程全部处理完后才轮到「30 级 → 自愿支持作者」，不会插在三选一 / 属性点前面
@@ -3207,9 +3244,9 @@
     return gearIconId(g) > 0;
   }
   function gearImg(g) {
-    const iconId = gearIconId(g);
+    const iconId = Number(g && g.id);
     if (!(iconId > 0)) return '';
-    return '<img alt="" src="images/ui/icons/gear/gear-' + iconId + '.png" ' +
+    return '<img alt="" src="' + gearIconSrc(iconId) + '" ' +
       'onerror="this.style.visibility=\'hidden\'">';
   }
   /* 套装收益：套装名 + 已穿件数 + 两档阈值，逐档标出生效项。家族按装备名去掉部位后缀算
@@ -5086,7 +5123,7 @@
     const p=page('system','village','<div class="settings-grid">'+btn('师徒','master','gold')+btn('竞技场','arena','gold')+btn('天梯赛','rank','gold')+btn('道具商店','shop','gold')+btn('每日抽奖','lottery','gold')+btn('挑战关卡','stages','gold')+'</div><p class="system-caption">欢迎来到松鼠村庄！<br>拜师学艺、收集装备，和松鼠伙伴一起成长。</p>');
   }
   // —— 可获得物品图鉴（系统-帮助）：来源概率从真实数据（掉落池/商店/抽奖）计算 ——
-  const GUIDE_ITEMS = [1,2,3,4,5,7,8,10,11,12,13,15,16,17,18,19,21,22,23,24,25,26,28,29,30,31,32,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,77,78,79,80,82,89,90,101,102,103,104,105,106,107];
+  const GUIDE_ITEMS = [1,2,3,4,5,7,8,10,11,12,14,13,15,16,17,18,19,21,22,23,24,25,26,28,29,30,31,32,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,77,78,79,80,82,89,90,101,102,103,104,105,106,107];
   function guideSources(id) {
     const lines = [];
     if (!State.blackGearEnabled() && State.BLACK_PROP_IDS.includes(Number(id))) return lines;
@@ -5120,11 +5157,20 @@
     if (id === 31) lines.push('打开「10级礼包」获得');
     if (id === 32) lines.push('打开「15级礼包」获得');
     if (id === 37) lines.push('旧版升级奖励：53、59、65 级曾各送 1 本；当前版本已停止发放（为了对齐 ssfight 的 90 级总属性上限），已拥有的仍可使用（8 点自由分配）');
-    if ([41, 42, 43, 44].includes(id)) lines.push('金杯商店（每天开放）：20 金杯 + 20 金松果，积分需 800，不限兑换次数');
-    if ([16, 17, 18, 19].includes(id)) lines.push('金杯商店（每天开放）：500 金杯 + 100 金松果，积分需 1500，账号限兑 1 次（不随周重置）');
+    if ([41, 42, 43, 44].includes(id)) lines.push('金杯商店（每天开放）：20 金杯 + 20 金松果，积分需 50，不限兑换次数');
+    if ([16, 17, 18, 19].includes(id)) {
+      const goods = (window.ClassicExtras && ClassicExtras.rankGoodsList() || []).find((g) => Number(g.goodsId) === id);
+      lines.push('金杯商店：' + (goods ? goods.cup + ' 金杯 + ' + goods.gold + ' 金松果，积分需 ' + goods.integral + '；' : '') +
+        '力/敏/速/血四件共用累计额度，从 2026-11 起每月增加 2 次，未兑换次数累计');
+    }
     if ([21, 22].includes(id)) lines.push('金杯商店（每天开放）：100 金杯 + 100 金松果兑换 100 个，积分需 1200，每周限兑 1 次（每周一重置）');
     if (id === 40) lines.push('天梯赛：胜利 +3 杯、落败 +1 杯，获胜有 25% 概率额外夺得 3 杯');
     if (id === 51) lines.push('合成：属性碎片 ×10 + 50 金松果 → 随机 1 个力量/敏捷/速度转化丸');
+    if ([10, 11, 12, 14].includes(id)) lines.push('金杯商店：50 金杯 + 50 金松果，积分需 180，每周限兑 2 次');
+    if (id === 50) {
+      lines.push('无尽塔：每累计通过 10 层 1 张；结算时铸币超过 10 枚再 +1 张；累计额度从 2026-11-23 当周起每周 +10 张，未用完不清零');
+      lines.push('每日抽奖：免费次数用完后，每次优先消耗 1 张，再扣 20 金松果');
+    }
     if (id === 47) lines.push('合成：天使果实种子 ×10 + 50 金松果（背包中合成）');
     if (id === 48) lines.push('合成：恶魔果实种子 ×10 + 50 金松果（背包中合成）');
     if (id === 8) lines.push('挑战胜利：3～7 个/场；通关关卡整轮：25 个；各级礼包中也有');
@@ -5134,7 +5180,7 @@
       lines.push('碎片来源：黑色卡片、魔法袋（必得 1 卡）、金宝箱（8% 黑卡 / 首开 2% 完整黑装）、黑装融合（20% 返 1 卡）');
     }
     if (id === 79) {
-      lines.push('金杯商店：180 积分 + 2000 金杯 + 200 金松果，账号限兑 1 次（原版天梯商店的魔法袋）');
+      lines.push('金杯商店：180 积分 + 800 金杯 + 200 金松果，每月限兑 1 次（每月 1 号 0 点重置）');
       lines.push('打开魔法袋（各档互斥）：6级宝石 3%、5级宝石 15%、蓝色碎片 15%（5~10）、召唤证 17%（1~2）、金松果 25%（300~500）、孵化点 25%（100）' + (State.blackGearEnabled() ? '；并额外获得黑色卡片 ×1' : ''));
     }
     if (id === 80) {
@@ -5154,9 +5200,9 @@
     }
     if (id >= 101 && id <= 107) {
       const lv = id - 100;
-      if (lv <= 2) lines.push('45 级起：通关关卡 20% 几率、竞技场（经验/碎片）获胜 15% 几率获得（一级 75% / 二级 25%）');
+      if (lv <= 2) lines.push('45 级起：通关关卡（整轮）10%、关卡战斗中约 0.3%、竞技场打完一轮 3% 几率获得（一级 75% / 二级 25%）');
       if (lv < 7) lines.push('合成：3 个同级 + 10 金松果，成功率 ' + Math.round(State.gemMergeRate(lv) * 100) + '%（失败有 50% 几率一颗材料降 1 级，1级则碎裂）');
-      lines.push('镶嵌（免费）：镶入橙色（3 件相同紫装融合而来）或黑色装备，主属性 +' + State.gemPercent(lv) + '%（沿用原版曲线 5×(n²−n+2)），附加属性效果随机提升，每件限 1 颗；镶嵌与卸下各 5 金松果');
+      lines.push('镶嵌：镶入橙色或黑色装备，主属性 +' + State.gemPercent(lv) + '%，附加属性总增幅 ' + State.gemAffixTotal(lv) + ' 档随机分到各条词条（单条最多 12 档）；每件限 1 颗，镶嵌免费、卸下 5 金松果');
     }
     if (!lines.length) lines.push('当前版本暂无产出途径（图鉴预留物品）');
     return lines;
@@ -5164,18 +5210,40 @@
   function openGuideItem(id) {
     const prop = propMap.getValue(id);
     if (!prop) return;
-    modal(prop.name, '<div class="guide-detail"><span class="item-icon">' + icon('prop', id) + '</span><div class="guide-info"><p><b>效果</b>：' + esc(prop.remark || '—') + '</p><p><b>获取方式与概率</b>：</p><ul>' + guideSources(id).map((s) => '<li>' + esc(s) + '</li>').join('') + '</ul></div></div>', [{ label: '返回帮助', cls: 'gold', run: openHelp }], { small: true });
+    const m = modal(prop.name, '<div class="guide-detail"><span class="item-icon">' + icon('prop', id) + '</span><div class="guide-info"><p><b>效果</b>：' + esc(prop.remark || '—') + '</p><p><b>获取方式与概率</b>：</p><ul>' + guideSources(id).map((s) => '<li>' + esc(s) + '</li>').join('') + '</ul></div></div>', [], { small: true });
+    const footer = $('.modal-buttons', m.element);
+    if (footer) {
+      footer.style.minHeight = '88px';
+      mountVectorButton(footer, '3644', '返回', () => { m.close(); openHelp(); }, 'gold', { bundle: 'tags-daoju.json' });
+    }
   }
   function openHelp() {
     const guideIds = State.blackGearEnabled()
       ? GUIDE_ITEMS
       : GUIDE_ITEMS.filter((id) => !State.BLACK_PROP_IDS.includes(Number(id)));
     const items = guideIds.map((id) => '<button type="button" class="help-item" data-guide="' + id + '"><span class="item-icon">' + icon('prop', id) + '</span><span>' + esc(propMap.getValue(id).name) + '</span></button>').join('');
+    const topics = [
+      ['挑战', '选择对手，再点「挑战他」。每场消耗 10 体力，战斗自动进行。'],
+      ['属性', '武器伤害 = 白值 × (1 + 力量/240) + 力量 × 同级白值中位数/240；徒手 = (3 + 0.55×等级) × (1 + 力量/120)。敏捷影响闪避与减伤，速度影响行动条累积；同一方最多连续行动 5 次。'],
+      ['成长', '战斗获得经验，升级有机会领悟武器与技能；71 级起每升 1 级获得 1 个金宝箱。'],
+      ['体力', '每 5 分钟恢复 1 点，也可以在道具中使用体力药剂。'],
+      ['关卡', '10 级开启，按顺序挑战。前 18 关每轮连续击败 3 名敌人，后 18 关为超级三侠；失败最多复活 2 次。带徒弟时徒弟先上阵，战败后师父免费接手同一名对手。'],
+      ['竞技场', '10 级开启经验场，15 级开启碎片场与幻兽场；报名一次打两轮，冠军另得 1 金杯。45 级起每打完一轮有 3% 几率获得 1~2 级宝石。'],
+      ['幻兽', '村庄「幻兽牧场」孵化、编队、喂养、进化；孵化消耗 200 孵化点。出战幻兽只提供触发式特技，不改变力/敏/速/命。'],
+      ['天梯赛', '30 级开启，胜利得金杯与积分。战斗飘出的属性碎片可拾取；10 个属性碎片 + 50 金松果可合成随机转化丸。'],
+      ['每日活动', '每天 4 条任务，完成后领取奖励；每日礼包按连续登录发 100~150 金松果和 1 个轮换道具。'],
+      ['录像', '最近 50 场战斗保存在消息页，回放不消耗体力，也不会重复发奖。'],
+      ['存档与设置', '自动保存。可在系统中导出、导入；iOS 可在「文件」App 中管理导出存档，也可直接粘贴存档文本。'],
+      ['宝石', '45 级后通过关卡整轮、关卡战斗或打完一轮竞技场获得 1~2 级宝石。3 个同级宝石 + 10 金松果可合成高一级；镶嵌免费、卸下 5 金松果。'],
+      ['套装收益（仅现代界面）', '同名装备 2/4 件各一档加成，按该套最低品质计算；经典界面没有套装收益。'],
+      ['挑战塔', '逐层挑战，通关得金松果与碎片；第 20/50 层里程碑发黑卡，第 100 层给黑装自选箱。'],
+      ['无尽塔', '没有层数上限，每 100 层一轮。每累计通过 10 层得 1 张抽奖卷，结算时铸币超过 10 枚再得 1 张；累计额度每周 +10，未用完不清零。每累计 50 层 1 张黑卡，每周最多 10 张。'],
+    ];
     const blackHelp = State.blackGearEnabled()
-      ? '<p><b>装备融合</b>：3 件同品质、未穿戴的装备可融合成 1 件更高品质装备（橙装→黑装；黑装可继续融合洗词条），成功率 100%，费用按品质 30～1000 金松果。产物部位从三件材料中随机、优先同套；词条按星级从高到低继承前两条，第三条随机。</p>'
+      ? '<p><b>装备融合</b>：3 件同品质、未穿戴的装备可融合，费用按品质计算。产物部位从三件材料随机、优先同套；三件互不同套且互不同部位时变异率 5%，其余 2%；5 品狂战变异只出凤凰/圣熊。词条按星级继承前两条，其余从材料随机继承。</p>'
       : '';
-    // 帮助是「系统」分组下的正常页面（弹窗会挡住底下的界面）。
-    const p = page('system', 'help', '<div class="help-box"><p><b>挑战</b>：选择对手，再点「挑战他」。每场消耗10体力，战斗自动进行。</p><p><b>属性</b>：力量影响伤害，敏捷影响闪避，速度影响出手次数。战斗中随机使用已获得的武器与技能。</p><p><b>成长</b>：战斗获得经验，升级有机会领悟武器与技能；71 级起每升 1 级会获得 1 个金宝箱。</p><p><b>体力</b>：每5分钟恢复1点，也可以在道具中使用体力药剂。</p><p><b>关卡</b>：10级开启，按顺序挑战。前 18 关每轮消耗1张挑战书、连续击败3名敌人；后 18 关（19-36）是超级三侠，每关只有1名强敌。失败最多复活2次，每次再消耗1张。10个装备碎片可合成装备，3件同品质装备可以融合（产物部位从三件材料随机，词条按星级/材料顺序继承前两条）。带徒弟挑战时徒弟会先上阵；徒弟战败后师父免费接手同一名对手（对手保留剩余血量，不消耗挑战书、也不占用复活次数）。</p><p><b>竞技场</b>：10级开启经验竞技场，15级开启碎片竞技场与幻兽竞技场；报名一次打完两场。经验场名次奖励 150/100/50/30 经验，碎片场 8/6/4/3 蓝片，幻兽场 40/35/30/25 孵化点。</p><p><b>幻兽</b>：村庄「幻兽牧场」孵化、编队、喂养、进化；孵化消耗 200 孵化点。幻兽竞技场用召唤证报名；召唤证可在道具商店用 10 金松果购买，也能从魔法袋中开出。</p><p><b>天梯赛</b>：30级开启，胜利得金杯与天梯积分，金杯可在金杯商店兑换稀有奖励。天梯赛战斗里会飘出黄色三角的「属性碎片」，点碎片拾取；10 个属性碎片 + 50 金松果可在背包合成 1 个随机力量/敏捷/速度转化丸。</p><p><b>录像</b>：最近50场战斗保存在消息页，回放不消耗体力，也不会重复发放奖励。</p><p><b>存档与设置</b>：自动保存。可在系统中导出、导入；iOS 的导出文件在「文件」App → 我的 iPhone/iPad → 松鼠大战，导入时也可以直接粘贴存档文本；音乐音量、静音、分辨率与全面屏这些设置也一起存进存档，换机器同步后照旧生效。</p><p><b>宝石</b>：45 级后通关关卡或竞技场获胜有几率获得 1~2 级宝石；3 个同级宝石 + 10 金松果可合成高一级（可能失败降级）。宝石可镶入橙色或黑色装备，每件 1 颗；镶嵌免费、卸下 5 金松果，附加属性总档随机分到各条（单条最多 12 档）。</p><p><b>套装收益（仅现代界面）</b>：同名装备 2/4 件各一档加成，按该套最低品质计算；经典界面没有套装收益。</p><p><b>挑战塔</b>：逐层挑战，通关得金松果与碎片；第 20/50 层里程碑发黑卡，第 100 层给黑装自选箱。</p><p><b>无尽塔</b>：没有层数上限，每 100 层一轮。战斗得试炼币，可在试炼商店/铸币商店买增益；每累计 50 层 1 张黑卡，每周最多 10 张。</p>' + blackHelp + '<h3 class="help-items-title">可获得物品一览</h3><div class="help-items">' + items + '</div><p class="small-label">点击物品可查看效果、获取方式以及具体的概率与期望；标注“暂无产出途径”的为图鉴预留物品。</p></div>', { cls: 'help-board' });
+    const p = page('system', 'help', '<div class="help-box">' + topics.map(([title, text]) => '<p><b>' + title + '</b>：' + text + '</p>').join('') + blackHelp +
+      '<h3 class="help-items-title">可获得物品一览</h3><div class="help-items">' + items + '</div><p class="small-label">点击物品可查看效果、获取方式以及具体的概率与期望；标注“暂无产出途径”的为图鉴预留物品。</p></div>', { cls: 'help-board' });
     $$('[data-guide]', p).forEach((b) => b.onclick = () => openGuideItem(+b.dataset.guide));
     wireSystemFeedback(p);
     return p;
@@ -5411,7 +5479,7 @@
 
   window.UI={...legacy,renderHome,drawHomeHud,drawActor,runAction,currentScreen:()=>screen,refreshHome,renderNumbers,refreshHeader,openHeroPage,
     setMode,currentUiMode,applyUiMode,nextUiMode,UI_MODE_LSKEY,layoutHeight,smokeSelectors,
-    classic:{page,modal,btn,bind,icon,spr,goldIcon,goldAcornSrc:()=>GOLD_ICON,propIconSrc,iconSrc:atlasIcon,statsHtml,portrait,resultModal,stageResult,home,toast,num,setNum,upgradeReward,upsHtml,pickupResult,freePointDialog,promptFreePoints,promptLevelUpChoices,wsChoiceDialog,openSupportModal,maybeSupportPrompt,supportPanelHtml,copyText,supportMeta,wireSystemFeedback,openHeroPage,inlineSvgIcon,
+    classic:{page,modal,btn,bind,mountVectorButton,icon,spr,goldIcon,goldAcornSrc:()=>GOLD_ICON,propIconSrc,gearIconSrc,iconSrc:atlasIcon,statsHtml,portrait,resultModal,stageResult,home,toast,num,setNum,upgradeReward,upsHtml,pickupResult,freePointDialog,promptFreePoints,promptLevelUpChoices,wsChoiceDialog,openSupportModal,maybeSupportPrompt,supportPanelHtml,copyText,supportMeta,wireSystemFeedback,openHeroPage,inlineSvgIcon,
       /* 经典状态页的武器/技能栏（js/ssfight/ui-status.js）照着复刻这套图鉴数据画格子
        *「这一页有哪些、自己有没有、是否真形态」与「打开某一项的详情」两件事；详情页仍用复刻这套。 */
       catalogInfo, openItem, wsIconOf, openRankShop,

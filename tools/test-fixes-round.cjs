@@ -46,7 +46,7 @@ function setup() {
     getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) } };
   c.window = c; c.self = c;
   vm.createContext(c);
-  for (const f of ['js/gamedict.js', 'js/gamedata.js', 'js/tower-data.js', 'js/state.js', 'js/sim.js', 'js/tower.js', 'js/tower-plot.js']) {
+  for (const f of ['js/gamedict.js', 'js/gamedata.js', 'js/tower-rewards.js', 'js/tower-data.js', 'js/state.js', 'js/sim.js', 'js/tower.js', 'js/tower-plot.js']) {
     vm.runInContext(readSrc(f), c, { filename: f });
   }
   c.State.newGame('本轮回归');
@@ -856,10 +856,12 @@ test('需求9.5：铸币（原名「重新挑战币」）改名彻底 + 无尽�
 
   // 3) HUD 里的数量 = 本场手上的铸币（失败回滚 / 退出折券都用它）
   const run = T._debugRun('endless');
-  run.retryToken = 4;
-  assert.equal(T.endlessInfo().run.retryToken, 4, 'endlessInfo 要能读出铸币数量');
-  assert.equal(T.endlessInfo().run.ticketsOnExit, T.endlessInfo().run.ticketsIfSettle + 4,
-    '退出时铸币 1:1 折券仍要算进总额');
+  run.retryToken = 0;
+  const withoutMint = T.endlessInfo().run.ticketsOnExit;
+  run.retryToken = 11;
+  assert.equal(T.endlessInfo().run.retryToken, 11, 'endlessInfo 要能读出铸币数量');
+  assert.equal(T.endlessInfo().run.ticketsOnExit, withoutMint + 1,
+    '结算时超过 10 枚铸币只额外奖励 1 张');
   // 商店售价与购买路径也还在（只是名字换了）
   assert.equal(TD.SHOP.retryPrice, 50, '铸币售价应当 50 试炼币');
   assert.equal(TD.BUFF_BY_ID.E09.mods.instantRetry, 1, '「重整旗鼓」给 1 枚铸币');
@@ -3299,20 +3301,21 @@ test('需求73：无尽主界面右上角显示「实际退出到手」的抽奖
   const info = T.endlessInfo().run;
   assert.ok(info, '应当有进行中的对局');
   assert.equal(info.layer, 6, '层数应当是 6');
-  assert.equal(info.ticketsIfSettle, TD.endlessTickets(6), '本层应得应当等于 endlessTickets(当前层)');
-  assert.equal(info.ticketsIfSettle, 2, '第 6 层（第 2 段）应当是 2 张');
-  assert.equal(info.ticketsOnExit, 2, '有 24 试炼币也不该进总额，实测 ' + info.ticketsOnExit);
+  assert.equal(info.ticketsIfSettle, Math.floor(6 / 10), '每累计通过 10 层才有 1 张');
+  assert.equal(info.ticketsIfSettle, 0, '第 6 层尚未达到 10 层');
+  assert.equal(info.ticketsOnExit, 0, '有 24 试炼币也不该进总额，实测 ' + info.ticketsOnExit);
   assert.equal(info.retryToken, 0, '开局没有铸币');
   /* 拿到铸币（E10 即时类）后总额要跟着涨 */
   T.applyInstant(T._debugRun('endless'), TD.BUFF_BY_ID.E10);
   assert.equal(T.endlessInfo().run.retryToken, 3, 'E10 的 3 枚要能读出来（本轮增益表重做后的数值）');
-  assert.equal(T.endlessInfo().run.ticketsOnExit, T.endlessInfo().run.ticketsIfSettle + 3,
-    '铸币要 1:1 进总额：' + T.endlessInfo().run.ticketsOnExit);
+  assert.equal(T.endlessInfo().run.ticketsOnExit, T.endlessInfo().run.ticketsIfSettle,
+    '3 枚铸币未超过 10 枚，不额外发抽奖卷');
   /* 换一层：档位跟着走 */
   const tb = T._debugRun('endless');
   tb.layer = 26;
-  assert.equal(T.endlessInfo().run.ticketsIfSettle, TD.endlessTickets(26), '换层后应当跟着变');
-  assert.ok(TD.endlessTickets(26) > TD.endlessTickets(6), '更深的层应当更多');
+  tb.bestLayer = Math.max(Number(tb.bestLayer) || 0, 26);
+  assert.equal(T.endlessInfo().run.ticketsIfSettle, Math.floor(26 / 10), '换层后按最深通过层计算');
+  assert.ok(Math.floor(26 / 10) > Math.floor(6 / 10), '更深的层应当更多');
 
   /* ② 界面口径（2026-10 第八十四批用户口径更新）：
    *    标题下方那行「离场可得 +N 抽奖卷」早已去掉；**右上角那枚抽奖卷也一并去掉** ——
@@ -3342,22 +3345,22 @@ test('需求73：无尽主界面右上角显示「实际退出到手」的抽奖
   T._debugRun('endless').retryToken = 3;       // 铸币：1:1 折现
   const pv = T.previewSettleTickets();
   assert.equal(pv.layer, 6, '预览要对准当前层');
-  assert.equal(pv.layerTickets, TD.endlessTickets(6), '本层应得 = endlessTickets(当前层)');
-  assert.equal(pv.mintConverted, 3, '3 枚铸币都在折现上限内');
-  assert.equal(pv.total, TD.endlessTickets(6) + 3, '总额应当 = 2 + 3 = 5（24 试炼币不算），实测 ' + pv.total);
+  assert.equal(pv.layerTickets, Math.floor(6 / 10), '每累计通过 10 层 1 张');
+  assert.equal(pv.mintConverted, 0, '铸币不再按 1:1 折券');
+  assert.equal(pv.total, Math.floor(6 / 10), '3 枚铸币与 24 试炼币都不增加抽奖卷');
   const beforeTickets = Number(S.state().props[50] || 0);
   const ab = T.abandon('endless');
   assert.equal(ab.ok, true, '应当能放弃本局');
   assert.equal(Number(S.state().props[50] || 0) - beforeTickets, pv.total,
     '放弃本局实际到手应当等于预览的总额：' + pv.total + ' vs ' + (Number(S.state().props[50] || 0) - beforeTickets));
 });
-test('需求74：所有退出本局的方式收益完全一致（本层应得 + 铸币 1:1 折现；试炼币作废）', () => {
+test('需求74：所有退出方式都按通过层数与累计额度发券（铸币 >10 再 +1；试炼币作废）', () => {
   const c = setup();
   const T = c.Tower, S = c.State, TD = c.TowerData;
   const TICKET = 50;
-  const COINS = 24, TOKENS = 5, LAYER = 6;
-  const LAYER_T = TD.endlessTickets(LAYER);          // 第 6 层（第 2 段）= 2 张
-  const TOTAL = LAYER_T + TOKENS;                    // 2 + 5 = 7（试炼币不参与）
+  const COINS = 24, TOKENS = 5, LAYER = 36;
+  const LAYER_T = Math.floor(LAYER / 10);
+  const TOTAL = LAYER_T;
   const newRun = () => {
     S.newGame('r74' + Math.random());
     const st = S.state(); st.level = 70; st.props[23] = 99999;
@@ -3369,7 +3372,7 @@ test('需求74：所有退出本局的方式收益完全一致（本层应得 + 
     r.coins = COINS; r.retryToken = TOKENS; r.env = []; r.noEnvRoll = true;
     return r;
   };
-  assert.equal(TOTAL, 7, '基准：第 6 层 2 张 + 5 枚铸币 = 7 张（24 试炼币不算），实测 ' + TOTAL);
+  assert.equal(TOTAL, 3, '基准：通过 36 层发 3 张；5 枚铸币与 24 试炼币不增加');
 
   /* ① 放弃本局 */
   newRun();
@@ -3426,9 +3429,9 @@ test('需求74：所有退出本局的方式收益完全一致（本层应得 + 
   assert.equal(T._debugRun('endless').coins, COINS, '铸币待命期间不该动币');
   const before4 = Number(S.state().props[TICKET] || 0);
   const r4 = T.declineRetry();
-  assert.equal(r4.retryLeft, 3, '明细里要报「折现了 3 枚铸币」，实测 ' + r4.retryLeft);
-  assert.equal(r4.tickets, LAYER_T + 3, '放弃重打应当发 ' + (LAYER_T + 3) + ' 张，实测 ' + r4.tickets);
-  assert.equal(Number(S.state().props[TICKET] || 0) - before4, LAYER_T + 3, '放弃重打实际入包张数');
+  assert.equal(r4.retryLeft, 3, '明细里要报结算前持有的 3 枚铸币');
+  assert.equal(r4.tickets, LAYER_T, '3 枚铸币未达到额外奖励门槛');
+  assert.equal(Number(S.state().props[TICKET] || 0) - before4, LAYER_T, '放弃重打实际入包张数');
 });
 
 test('需求79：全技能树 boss 不再刷同一招 + castable 必须是 skills 的子集', () => {

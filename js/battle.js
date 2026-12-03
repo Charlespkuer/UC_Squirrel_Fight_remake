@@ -759,27 +759,39 @@
       } else { name = 'fightCommonAttack'; fx = 'effect_commonAtack'; }
       if (!Engine.hasAnim(name)) { name = f.npc ? npcAnim(f.npc, 'idle') : 'fightCommonAttack'; fx = null; }
       const frames = Engine.anim(name), hit = Math.min(frames.length - 1, HIT_FRAME[name] || Math.floor(frames.length * .55));
-      let didHit = false, defending = Promise.resolve(), reflectFakeDie = false;
+      let didHit = false, defending = Promise.resolve(), reflectFakeDie = false, clubTickReady = null;
       function impact() {
         if (didHit || aborted()) return;
         didHit = true; applyHp(r, true, beforeHp);
+        const clubTick = Number(r.clubFirstTick) || 0;
+        const hpAfterClubTick = hps[def];
+        if (clubTick) hps[def] = Math.max(0, Math.min(maxHp[def], Number(r.clubHpBeforeTick) || 0));
         if (r.dodge) { floater(def, '闪避', 'y', true); if (r.dodgeHeal) floater(def, '+' + fmtBig(r.dodgeHeal), 'g'); defending = reaction(def, r); }
         else if (r.noDmg) {
           if (r.healSelf) floater(att, '+' + fmtBig(r.healSelf), 'g');
           if (r.buffUp) floater(att, '属性提升', 'g');
         }
         else {
-          defending = reaction(def, r);
+          if (!clubTick || (!r.fakeDie && hpAfterClubTick > 0)) defending = reaction(def, r);
           // Original showBlood(): crit stops addOrReduce at frame 3 (crit label) and switches the
           // number to font-4 yellow; no separate 「暴击」 floater. Shield-absorbed damage is included
           // in the red number (hitting a shield must still show red text).
-          const shownDmg = (Number(r.dmg) || 0) + (Number(r.shellAbsorb) || 0);
+          const shownDmg = (Number(r.dmg) || 0) - clubTick + (Number(r.shellAbsorb) || 0);
           if (shownDmg) damageFloater(def, shownDmg, !!r.crit);
+          if (clubTick) {
+            clubTickReady = wait(240).then(() => {
+              if (aborted()) return;
+              hps[def] = hpAfterClubTick;
+              floater(def, '-' + fmtBig(clubTick), 'y');
+              if (r.fakeDie && Number(r.fakeDieSide == null ? def : r.fakeDieSide) === def) floater(def, '装死', 'y');
+              if (r.fakeDie || hpAfterClubTick <= 0) return reaction(def, r);
+            });
+          }
           if (r.hits > 1 || r.multiHit > 1) floater(def, (r.hits || r.multiHit) + '连击', 'y');
           if (r.fakeDie) {
             // Normal hit -> defender fake-dies; reflect -> the ATTACKER fake-dies (fakeDieSide).
             const who = r.fakeDieSide == null ? def : r.fakeDieSide;
-            floater(who, '装死', 'y');
+            if (!clubTick || Number(who) !== Number(def)) floater(who, '装死', 'y');
             if (Number(who) !== Number(def)) reflectFakeDie = true;
           }
           if (r.jueDui) floater(def, '绝对防御', 'y');
@@ -796,6 +808,7 @@
       await action(att, name, { weaponLabel, weaponGlow, onFrame: (frame) => { if (frame === hit) impact(); } });
       if (!didHit && !aborted()) impact();
       await defending;
+      if (clubTickReady) await clubTickReady;
       if (aborted()) return;
       // Attacker fake-dies from reflected damage: wait for the defender's 「绝对防御」 feedback, then
       // play the fake death (playing it in impact would fight the ongoing attack animation).

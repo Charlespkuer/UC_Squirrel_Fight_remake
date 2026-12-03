@@ -14,9 +14,7 @@
   const iconSrc = (id) => {
     const classic = window.UI && window.UI.classic;
     if (classic && typeof classic.propIconSrc === 'function') return classic.propIconSrc(id);
-    return [79, 82, 90].includes(Number(id))
-      ? 'images/ui/icons/prop/prop-' + Number(id) + '.svg'
-      : 'images/ui/icons/prop/prop-' + Number(id) + '.png';
+    return 'images/ui/icons/prop/prop-' + Number(id) + '.svg';
   };
 
   let session = null;

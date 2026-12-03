@@ -32,7 +32,7 @@ function findRoot(start) {
 }
 const ROOT = findRoot(__dirname);
 const LOAD = ['js/gamedict.js', 'js/gamedata.js', 'js/battle-drops.js',
-  'js/tower-data.js', 'js/state.js', 'js/sim.js', 'js/tower.js', 'js/tower-plot.js'];
+  'js/tower-rewards.js', 'js/tower-data.js', 'js/state.js', 'js/sim.js', 'js/tower.js', 'js/tower-plot.js'];
 
 /** 极简「界面桩」：把 tower-ui.js 的页面与弹窗渲染出来（只记 HTML 与按钮处理器），
  *  用来冒烟跑一遍新商店页面的真实代码路径（不需要浏览器）。 */
@@ -2187,21 +2187,20 @@ hr('13. 2026-10 用户口径：抽奖卷只在结算时算（放弃本局弹窗�
     assert.equal(r.tickets, 0, '实发也必须是 0 张：' + JSON.stringify(r));
   });
 
-  check('结算的账挪到「放弃本局」弹窗：本层应得 + 铸币 1:1 折现（上限 10），且与实发一致', () => {
+  check('放弃本局弹窗：通过层数 + 铸币奖励，累计额度与实发一致', () => {
     const c = setup(88);
     const TD = c.TowerData, T = c.Tower;
     const ui = uiHarness(c);
     const run = T._debugRun('endless');
     run.retryToken = 14;                    // 14 枚 > 兑换上限 10，考「超出作废」那一支
     run.coins = 60;                         // 试炼币：不折现
-    /* ① 预览口径（只算不改）：与 endlessTickets / TICKET_FROM_MINT_CAP 一致 */
     const pv = T.previewSettleTickets();
     assert.equal(pv.layer, 88);
-    assert.equal(pv.layerTickets, TD.endlessTickets(88), '本层应得 = endlessTickets(当前层)');
+    assert.equal(pv.layerTickets, Math.floor(88 / 10), '每累计通过 10 层 1 张');
     assert.equal(pv.mint, 14);
-    assert.equal(pv.mintConverted, 10, '折现上限 = TICKET_FROM_MINT_CAP');
-    assert.equal(pv.mintForfeited, 4, '超出的 4 枚作废');
-    assert.equal(pv.total, pv.layerTickets + 10, '总额 = 本层应得 + 折现（试炼币不参与）');
+    assert.equal(pv.bonusTickets, 1, '铸币超过 10 枚只奖励 1 张');
+    assert.equal(pv.mintConverted, 0, '不再按 1:1 折现');
+    assert.equal(pv.total, pv.layerTickets + 1, '试炼币不参与');
     /* ② 弹窗里真的把这个账写出来（点界面上的「放弃本局」走真代码路径） */
     run.score = 120;                        // 非「还没开始」→ 货币条与按钮才渲染
     c.TowerUI.openEndless();
@@ -2212,7 +2211,7 @@ hr('13. 2026-10 用户口径：抽奖卷只在结算时算（放弃本局弹窗�
     const m = ui.last('modal');
     assert.equal(m.title, '放弃本局');
     assert.ok(m.content.includes('共 ' + pv.total + ' 张抽奖卷'), '弹窗要写到手总额：' + m.content);
-    assert.ok(/铸币折现/.test(m.content) && /超出 4 枚作废/.test(m.content), '要写清铸币折现与超出作废');
+    assert.ok(/铸币超过 10 枚/.test(m.content) && /累计额度/.test(m.content), '要写清铸币奖励与累计额度');
     /* ③ 真点「放弃」：实发张数 == 弹窗承诺的总额 */
     const before = Number(c.State.state().props[50] || 0);
     ui.modalButton('放弃').run();
@@ -2247,7 +2246,7 @@ hr('13. 2026-10 用户口径：抽奖卷只在结算时算（放弃本局弹窗�
     assert.equal(ui.rendered[ui.rendered.length - 1].kind, 'page', '确认离场后用完整战报页承接');
     assert.match(ui.last('page').content, /endless-summary.*data-outcome="lose"/, '普通离场展示失败结局');
     assert.equal(out.summary.trialCoinsLeft, balance, '清空余额前捕获结算快照');
-    assert.equal(c.State.state().props[50] - before, out.summary.tickets, '预览与实发走同一口径');
+    assert.equal(Number(c.State.state().props[50] || 0) - before, out.summary.tickets, '预览与实发走同一口径');
     assert.ok(c.State.load(), '结算后能正常读回存档');
     assert.equal(JSON.stringify(T.endlessInfo().lastSummary), JSON.stringify(out.summary), '最后战报随存档保留');
     const paid = c.State.state().props[50];
@@ -2896,11 +2895,9 @@ hr('16. 2026-10 镜中世界：整百层打赢魔王 → 拾取照影之境 → 
     assert.equal(T.mirrorStacks(), 1);
     assert.equal(T.endlessInfo().run.permUsed, usedBefore, '剧情件不占永久位');
     assert.equal(T.mirrorPending(), false, '拾取之后不该再判出拾取屏');
-    /* 整百层胜利后「就此收手」的额外奖励：预览与实际发奖同口径。 */
     const pvWin = T.previewSettleTickets();
-    assert.equal(pvWin.bonusTickets, 10, '100 层胜利后离场额外 10 张抽奖卷');
-    assert.equal(pvWin.total, pvWin.layerTickets + pvWin.mintConverted + 10,
-      '预览总额 = 层数奖励 + 铸币折券 + 百层胜利奖励');
+    assert.equal(pvWin.bonusTickets, 0, '100 层不再额外发抽奖卷');
+    assert.equal(pvWin.total, pvWin.layerTickets, '只按通过层数与累计额度结算');
     /* 剧情件是「发下来的」，不是构筑的一部分：不能卖、不能被巡逻收走、不进出售列表。 */
     assert.equal(T.sellListOf('endless').filter((b) => b.id === 'C63').length, 0, '不该出现在出售 / 免费交换列表里');
     assert.equal(T.patrolTollCandidates().list.filter((x) => x.id === 'C63').length, 0, '不该进巡逻收缴候选');
@@ -2912,7 +2909,7 @@ hr('16. 2026-10 镜中世界：整百层打赢魔王 → 拾取照影之境 → 
     const panel = ui.last('page').content;
     assert.match(panel, /endless-summary.*data-outcome="win"/, '本次百层真正胜利应当展示胜利战报');
     assert.ok(panel.indexOf('照影之境') > 0, '胜利战报里要保留刚获得的照影之境');
-    assert.match(panel, /百层胜利额外 10 张/, '战报要写明整百层收手的 10 张额外抽奖卷');
+    assert.match(panel, /累计额度每周 \+10 张/, '战报要写明累计额度，不再承诺百层额外奖励');
     /* 「继续挑战」→ 确认弹窗 → 是 → 第 101 层（机制回到第 1 层的样子，数值接着长）。 */
     const scoreBefore = T._debugRun('endless').score;
     ui.click('summary-continue');
@@ -2949,8 +2946,8 @@ hr('16. 2026-10 镜中世界：整百层打赢魔王 → 拾取照影之境 → 
     assert.equal(T.endlessInfo().run, null, '不手动清剧情也能从胜利战报领取并结束本局');
     assert.match(ui.last('page').content, /endless-summary.*data-outcome="win"/, '领取后保留已结算的胜利战报');
     const lastSummary = T.endlessInfo().lastSummary;
-    assert.equal(lastSummary.bonusTickets, 10, '第 200 层收手也发百层奖励');
-    assert.equal((c.State.state().props[50] || 0) - ticketsBefore, lastSummary.tickets, '10 张百层奖励已实际入包');
+    assert.equal(lastSummary.bonusTickets, 0, '第 200 层同样没有百层额外奖励');
+    assert.equal((c.State.state().props[50] || 0) - ticketsBefore, lastSummary.tickets, '实发与战报一致');
   });
 
   check('进入镜中世界封存首回合战斗属性，旧构筑重新入池且整局战报继续累计', () => {

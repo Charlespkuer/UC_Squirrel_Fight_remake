@@ -163,7 +163,7 @@ test('天梯战用专属掉落表：飘出来的是属性碎片与恶魔果实�
   const normalPool = g.c.BattleDrops.poolFor();
   assert.equal(normalPool.find(p=>p.id===45).weight, 1, '普通掉落天使种子权重减半');
   assert.equal(normalPool.find(p=>p.id===46).weight, 0.5, '普通掉落恶魔种子权重减半');
-  assert.equal(g.c.BattleDrops.poolFor('rank').find(p=>p.id===46).weight, 5, '天梯恶魔种子权重减半');
+  assert.equal(g.c.BattleDrops.poolFor('rank').find(p=>p.id===46).weight, 7.5, '天梯恶魔种子权重');
 });
 
 test('10 个属性碎片 + 50 金松果随机合成一个转化丸',()=>{
@@ -177,6 +177,18 @@ test('10 个属性碎片 + 50 金松果随机合成一个转化丸',()=>{
   assert.equal(s.goldPoint,150,'消耗 50 金松果');
   assert.equal(s.props[r.prop],1,'转化丸进背包');
   assert.equal(g.c.State.composeConvertPill().ok,false,'碎片用完后不能再合');
+});
+
+test('关卡宝石和天梯黑装碎片按等级加入战斗掉落池',()=>{
+  const drops=setup().c.BattleDrops;
+  const p44=drops.poolFor('stage',44), p45=drops.poolFor('stage',45);
+  assert.ok(!p44.some(p=>p.id===101));
+  const total=p45.reduce((n,p)=>n+p.weight,0);
+  const gems=p45.filter(p=>p.id===101||p.id===102);
+  const perDrop=gems.reduce((n,p)=>n+p.weight,0)/total;
+  assert.ok(Math.abs((1-Math.pow(1-perDrop,3))-0.003)<1e-12);
+  assert.ok(!drops.poolFor('rank',49).some(p=>p.id===77));
+  assert.ok(drops.poolFor('rank',50).some(p=>p.id===77));
 });
 
 test('蓝色碎片小幅降期望：除碎片竞技场外都吃同一个系数，白/绿不动',()=>{

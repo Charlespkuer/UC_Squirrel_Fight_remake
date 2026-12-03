@@ -82,11 +82,14 @@
     const classic = window.UI && window.UI.classic;
     const url = classic && typeof classic.propIconSrc === 'function'
       ? classic.propIconSrc(id)
-      : 'images/ui/icons/prop/prop-' + id + '.png';
+      : 'images/ui/icons/prop/prop-' + id + '.svg';
     return imgTag(url, 'icon', size || 56);
   }
   function gearIcon(g, size) {
-    return imgTag('images/ui/icons/gear/gear-' + g.id + '.png', 'icon', size || 56);
+    const classic = window.UI && window.UI.classic;
+    const url = classic && typeof classic.gearIconSrc === 'function'
+      ? classic.gearIconSrc(g.id) : 'images/ui/icons/gear/gear-' + g.id + '-classic.svg?v=5';
+    return imgTag(url, 'icon', size || 56);
   }
   const QUALITY_CLS = ['q0', 'q1', 'q2', 'q3'];
 
@@ -557,7 +560,6 @@
       const btn = el('button', 'btn btn-primary', '兑换');
       btn.onclick = () => {
         if (S.goldCup < price) { toast('金杯不足！'); return; }
-        S.goldCup -= price;
         if (v.type === '1') S.props[v.goodsId] = (S.props[v.goodsId] || 0) + parseInt(v.count);
         else {
           const purpleSets = [];
@@ -565,8 +567,12 @@
           const setId = purpleSets[Math.floor(Math.random() * purpleSets.length)];
           const ids = [];
           gearMap.each((k2, v2) => { if (parseInt(v2.setId) === setId) ids.push(parseInt(v2.id)); });
-          State.addGear(ids[Math.floor(Math.random() * ids.length)], State.randomExt(2));
+          if (!State.addGear(ids[Math.floor(Math.random() * ids.length)], State.randomExt(2))) {
+            toast('装备已满或装备数据异常，请先整理背包。');
+            return;
+          }
         }
+        S.goldCup -= price;
         State.save(); toast('兑换成功！');
         p.close(); openRankShop();
       };

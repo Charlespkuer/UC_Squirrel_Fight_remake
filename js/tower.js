@@ -144,10 +144,15 @@
     save();
     return true;
   }
-  function mondayKey() {
-    const d = new Date(Date.now());
-    d.setDate(d.getDate() - (d.getDay() + 6) % 7);
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  function mondayKey() { return State.rankWeekKey(); }
+  function ticketWeekState() {
+    const tr = window.TowerRewards || null;
+    const week = mondayKey();
+    const cap = tr && typeof tr.capForWeek === 'function' ? tr.capForWeek(week) : 10;
+    const box = S().towerWeek || {};
+    const counted = !tr || !tr.START_WEEK || String(box.week || '') >= tr.START_WEEK;
+    const used = counted ? Math.max(0, Math.min(cap, Math.floor(Number(box.tickets) || 0))) : 0;
+    return { week, used, cap, left: Math.max(0, cap - used) };
   }
   /* 同名增益可并排占多栏：「同名」≠「同一条」。uid / slotFree / grow / fragileSeed 都记在行上，
    * run 级字段只是各栏求和镜像；针对单条的操作（附魔/卖出/交换/移除/替换/取消）必须传 uid。 */
@@ -1247,7 +1252,8 @@
       enemiesDefeated: metric('enemiesDefeated'), layersCleared: metric('layersCleared'),
       trialCoinsEarned: metric('trialCoinsEarned'), mintEarned: metric('mintEarned'),
       trialCoinsLeft: pv.coins, mintLeft: pv.mint, tickets: pv.total, layerTickets: pv.layerTickets,
-      bonusTickets: pv.bonusTickets,
+      bonusTickets: pv.bonusTickets, rawTickets: pv.rawTickets, capped: pv.capped,
+      weekTickets: pv.weekTickets, weekCap: pv.weekCap, weekLeft: pv.weekLeft,
       mintConverted: pv.mintConverted, mintForfeited: pv.mintForfeited, mintTicketCap: pv.mintCap,
       freeDraws: 0,
       uiMode: S().settings && S().settings.uiMode === 'modern' ? 'modern' : 'classic',
@@ -2243,9 +2249,9 @@
       const ownedHero = heroOwned(run);
       if (ownedHero.length > 1) {
         for (const it of ownedHero) {
-          if (it.kind !== 'skill' || Number(it.level) < 10) continue;
+          if (Number(it.level) < 10) continue;
           skills.push({
-            ref: 's:' + it.id, id: Number(it.id), kind: 'skill', name: heroSkillNameOf(it.id),
+            ref: (it.kind === 'weapon' ? 'w:' : 's:') + it.id, id: Number(it.id), kind: it.kind, name: it.name,
             level: Number(it.level), stacks: 1, uses: null, inscription: null,
             meta: '武技 · ' + heroSkillLevelText(it.level),
           });
@@ -2271,11 +2277,11 @@
 
   function consumeBladeOffering(run, cand) {
     if (!cand) return null;
-    if (cand.kind === 'skill') {
+    if (cand.kind === 'skill' || cand.kind === 'weapon') {
       if (!window.TowerHero || typeof TowerHero.forgetSkill !== 'function') return null;
-      const out = TowerHero.forgetSkill(run.hero, cand.id);
+      const out = TowerHero.forgetSkill(run.hero, cand.id, cand.kind);
       if (!out || !out.ok) return null;
-      return { kind: 'skill', id: out.id, name: out.name, level: out.level, removed: true };
+      return { kind: cand.kind, id: out.id, name: out.name, level: out.level, removed: true };
     }
     if (cand.kind === 'permanent' && cand.inscription) {
       const row = (run.permanent || []).find((b) => b && Number(b.uid) === Number(cand.uid));
@@ -2350,9 +2356,9 @@
     row.stacks = Math.min(D().BLADE.maxStacks, Math.max(1, Math.floor(Number(row.stacks) || 1) + 1));
     delete run.bladeSacrificePending;
     // 武技被摘掉可能改变生命上限，成长记录 + 血上限一起刷新。
-    if (used.kind === 'skill' && isHeroRun(run)) noteHero(run, '献祭武技《' + cand.name + '》：本局不再领悟');
+    if ((used.kind === 'skill' || used.kind === 'weapon') && isHeroRun(run)) noteHero(run, '献祭武技《' + cand.name + '》：本局不再领悟');
     logBuff(run, row.id, 'stack', { stacks: row.stacks,
-      detail: (used.kind === 'skill' ? '献祭武技《' : '献祭《') + cand.name + '》' +
+      detail: (used.kind === 'skill' || used.kind === 'weapon' ? '献祭武技《' : '献祭《') + cand.name + '》' +
         (used.kind === 'inscription' ? '（铭文）' : '') + ' · 成长 ×' + row.stacks });
     save();
     return { ok: true, name: cand.name, used: used, stacks: row.stacks,
@@ -3491,25 +3497,23 @@
     return out;
   }
   function previewSettleTickets(run) {
-    const layerTickets = Math.max(0, Math.floor(Number(D().endlessTickets(run && run.layer)) || 0));
+    const layer = Math.max(1, Math.floor(Number(run && run.layer) || 1));
+    const bestLayer = Math.max(0, Math.floor(Number(run && run.bestLayer) || 0));
     const mint = Math.max(0, Math.floor(Number(run && run.retryToken) || 0));
-    /* 铸币 → 抽奖卷有上限（默认 10）：超出部分**不再转化**，随本局作废。 */
-    const cap = Math.max(0, Math.floor(Number(D().TICKET_FROM_MINT_CAP) || 0));
-    const mintConverted = Math.min(cap, mint);
-    /* 整百层胜利后的「就此收手」奖励：只在 x00 胜利、还没进 101 时成立。
-     * 继续挑战后 canSettleEndlessVictory 变假，所以这笔奖励天然不会跟到下一轮。 */
-    const bonusTickets = canSettleEndlessVictory(run)
-      ? Math.max(0, Math.floor(Number(D().ENDLESS_X00_BONUS_TICKETS) || 0)) : 0;
+    const tr = window.TowerRewards || null;
+    const calc = tr && typeof tr.compute === 'function' ? tr.compute(bestLayer, mint) : {
+      bestLayer, mintCount: mint, layerTickets: Math.floor(bestLayer / 10),
+      mintBonus: mint > 10 ? 1 : 0, raw: Math.floor(bestLayer / 10) + (mint > 10 ? 1 : 0),
+    };
+    const week = ticketWeekState();
+    const total = Math.min(calc.raw, week.left);
     return {
-      layer: Math.max(1, Math.floor(Number(run && run.layer) || 1)),
-      layerTickets: layerTickets,
-      mint: mint,
-      mintCap: cap,
-      mintConverted: mintConverted,
-      mintForfeited: Math.max(0, mint - mintConverted),
-      coins: Math.max(0, Math.floor(Number(run && run.coins) || 0)),   // 试炼币不折现，只报个数
-      bonusTickets: bonusTickets,
-      total: layerTickets + mintConverted + bonusTickets,
+      layer, bestLayer: calc.bestLayer, layerTickets: calc.layerTickets,
+      mint, mintCap: 0, mintConverted: 0, mintForfeited: 0,
+      coins: Math.max(0, Math.floor(Number(run && run.coins) || 0)),
+      bonusTickets: calc.mintBonus, rawTickets: calc.raw, total,
+      capped: total < calc.raw, week: week.week,
+      weekTickets: week.used, weekCap: week.cap, weekLeft: week.left,
     };
   }
   function settleRunTickets(run, out) {
@@ -3518,7 +3522,22 @@
     const pv = previewSettleTickets(run);
     const layerTickets = pv.layerTickets, coins = pv.coins, mintCap = pv.mintCap;
     const retryTokens = pv.mint, retryConverted = pv.mintConverted, retryForfeited = pv.mintForfeited;
-    const gain = pv.total;
+    let gain = pv.total;
+    const tr = window.TowerRewards || null;
+    if (tr && typeof tr.settle === 'function') {
+      const settled = tr.settle({ week: pv.week, box: S().towerWeek, layer: pv.bestLayer,
+        mint: pv.mint, runId: run.runStats && run.runStats.id });
+      S().towerWeek = settled.box;
+      gain = settled.result.duplicate ? 0 : settled.result.granted;
+      out.duplicate = settled.result.duplicate === true;
+      out.weekUsed = settled.result.weekUsed;
+      out.weekLeft = settled.result.weekLeft;
+    } else {
+      const box = S().towerWeek || { week: pv.week, tickets: 0, runs: [] };
+      box.week = pv.week;
+      box.tickets = Math.max(0, Number(box.tickets) || 0) + gain;
+      S().towerWeek = box;
+    }
     if (gain > 0) S().props[TICKET_PROP] = (S().props[TICKET_PROP] || 0) + gain;
     run.coins = 0;              // 试炼币随本局作废（不折现，只报个数给界面提示）
     run.retryToken = 0;
@@ -3532,9 +3551,11 @@
     out.retryConverted = retryConverted;
     out.retryForfeited = retryForfeited;
     out.mintTicketCap = mintCap;
-    if (retryConverted > 0) {
-      out.retryMsg = retryConverted + ' 枚铸币已 1:1 兑换为 ' + retryConverted + ' 张抽奖卷'
-        + (retryForfeited > 0 ? ('（兑换上限 ' + mintCap + ' 枚，超出 ' + retryForfeited + ' 枚不再转化）') : '');
+    if (out.summary) {
+      out.summary.tickets = gain;
+      out.summary.capped = pv.capped;
+      out.summary.weekTickets = out.weekUsed == null ? pv.weekTickets + gain : out.weekUsed;
+      out.summary.weekLeft = out.weekLeft == null ? Math.max(0, pv.weekLeft - gain) : out.weekLeft;
     }
     return out;
   }
@@ -5224,6 +5245,10 @@
   function addBuff(run, id, replaceId, opts) {
     const buff = D().BUFF_BY_ID[id];
     if (!buff) return { ok: false, msg: '没有这个增益' };
+    if (run.pendingPick && buff.mods && (buff.mods.pickWeaponPct || buff.mods.pickSkillPct ||
+        buff.mods.pickPermanentFree || buff.mods.pickPermanentMul || buff.mods.pickBrandBreak || buff.mods.pickLimitedUses)) {
+      return { ok: false, msg: '请先完成上一次的选择。' };
+    }
     if (D().hasTag(buff, 'hero') && !isHeroRun(run)) return { ok: false, msg: '仅勇者模式可获得。' };
     if (buff.kind === 'instant') {
       if (buff.maxStacks && instantOwnedCount(run, id) >= Math.max(1, Math.floor(buff.maxStacks))) {
@@ -6115,6 +6140,7 @@
   }
   function buyShopSlot(index, replaceId, opts) {
     const run = endless().run;
+    if (run && run.pendingPick) return { ok: false, msg: '请先完成当前增益的选择。' };
     if (!run || !run.shop) return { ok: false };
     const guard = trialShopGuard(run);
     if (guard) return guard;
@@ -6492,6 +6518,7 @@
   }
   function buyMintSlot(index, replaceId, opts) {
     const run = endless().run;
+    if (run && run.pendingPick) return { ok: false, msg: '请先完成当前增益的选择。' };
     if (!run || !run.shop || !run.shop.mint) return { ok: false, msg: '现在不在铸币商店里。' };
     const slot = run.shop.slots[index];
     if (!slot || slot.sold) return { ok: false, msg: '这件已经卖掉了。' };
@@ -6656,17 +6683,15 @@
   function checkpointInfo() {
     const run = endless().run;
     if (!run) return null;
-    const s = D().endlessSegment(run.layer);
-    const coins = Math.max(0, Math.floor(Number(run.coins) || 0));
-    const tokens = Math.max(0, Math.floor(Number(run.retryToken) || 0));
-    const now = D().endlessTickets(run.layer);
-    return { layer: run.layer, score: run.score, coins, retryToken: tokens,
-      ticketsNow: now,
-      /* 「立刻能领多少」= 本层应得 + 铸币折现（试炼币不折现、只作废；
-       * 与界面上的「离场可得」、放弃本局、失败结算完全一致） */
-      ticketsNowTotal: now + tokens,
-      ticketsNext: D().endlessTickets((s + 1) * 5),       // 下一结算点（再撑 5 层）的升档面值
-      nextCheckpoint: (s + 1) * 5 };
+    const pv = previewSettleTickets(run);
+    const step = Math.max(1, Number(window.TowerRewards && window.TowerRewards.LAYERS_PER_TICKET) || 10);
+    return { layer: run.layer, score: run.score, coins: pv.coins, retryToken: pv.mint,
+      ticketsNow: pv.total, ticketsNowTotal: pv.total,
+      ticketsNext: Math.min(pv.rawTickets + 1, pv.weekLeft),
+      nextCheckpoint: (Math.floor(pv.bestLayer / step) + 1) * step,
+      bestLayer: pv.bestLayer, layerTickets: pv.layerTickets,
+      mintBonus: pv.bonusTickets, rawTickets: pv.rawTickets, total: pv.total,
+      capped: pv.capped, weekTickets: pv.weekTickets, weekCap: pv.weekCap, weekLeft: pv.weekLeft };
   }
   /** 结算离场：抽奖卷入包（含剩余试炼币 1:1 折现），分数入账，本局结束。 */
   function settleEndless() {
@@ -7100,9 +7125,8 @@
   }
   function endlessInfo() {
     const e = endless();
-    /* 整百层胜利、尚未进 101 时的收手奖励；继续挑战后自动消失。 */
-    const victoryBonus = e.run && canSettleEndlessVictory(e.run)
-      ? Math.max(0, Math.floor(Number(D().ENDLESS_X00_BONUS_TICKETS) || 0)) : 0;
+    const ticketPreview = e.run ? previewSettleTickets(e.run) : null;
+    const ticketWeek = ticketWeekState();
     /* 「所有模式」= 经典 + 勇者取最大；两套原始纪录也一并给界面，便于显示分模式明细。 */
     const allBest = Math.max(e.best, e.heroBest);
     const allWeekBest = Math.max(e.weekBest, e.heroWeekBest);
@@ -7111,6 +7135,7 @@
       allBest, allWeekBest, allBestLayer,
       lastSummary: e.lastSummary ? cloneRun(e.lastSummary) : null,
       tickets: S().props[TICKET_PROP] || 0,
+      weekTickets: ticketWeek.used, weekCap: ticketWeek.cap, weekLeft: ticketWeek.left,
       run: e.run ? { ruleset: isHeroRun(e.run) ? 'hero' : 'default', hero: isHeroRun(e.run) ? cloneRun(e.run.hero) : null, layer: e.run.layer, score: e.run.score, coins: e.run.coins, carry: e.run.carry,
         /* 【U18】待播剧情 id（没有就是 null）—— 界面据此决定要不要进剧情展示模式。
          * 提示窗停留一下，提示点掉之后界面再播它（见 noteFirstMarkLostStory）。 */
@@ -7192,16 +7217,10 @@
         permCap: permSlots(e.run),
         finished: e.run.finished || null,
         victoryReady: canSettleEndlessVictory(e.run),
-        victoryBonusTickets: victoryBonus,
-        /* 无尽主界面右上角显示用的三个数（口径与 settleRunTickets 完全一致）：
-         *   · retryToken      —— 手上的**铸币**（游戏内文案叫「铸币」，字段名沿用 retryToken
-         *                        以免旧档迁移；失败后回滚本场再打一次；结算时 1:1 折券）
-         *                        + 整百层胜利收手奖励（仅 x00 胜利、未进 101 时）
-         *                        （剩余试炼币不折现，随本局作废） */
+        victoryBonusTickets: 0,
         retryToken: Math.max(0, Math.floor(Number(e.run.retryToken) || 0)),
-        ticketsIfSettle: D().endlessTickets(e.run.layer) + victoryBonus,
-        ticketsOnExit: D().endlessTickets(e.run.layer) + victoryBonus
-          + Math.max(0, Math.floor(Number(e.run.retryToken) || 0)),
+        ticketsIfSettle: ticketPreview.total,
+        ticketsOnExit: ticketPreview.total,
         /* 【D2b】当前这一层敌人的**成长倍率**（用户口径 2026-10：要看得见才调得动）：
          * 与 buildFoe 用的是同一批函数，不另立一套口径。 */
         scale: D().endlessScaleParts(e.run.layer),
@@ -7419,6 +7438,7 @@
     const e = endless();
     if (!e.run) { const r = startEndlessRun(); if (!r.ok) return r; }
     e.run.layer = layer;
+    e.run.bestLayer = Math.max(0, Number(e.run.bestLayer) || 0, layer);
     /* 必须和 advanceLayer 用同一组参数（salt + squirrelsOnly=true）重建，
      * 否则第 4 场的 boss 会和界面预告的不是同一只。 */
     e.run.plan = buildPlan(layer, e.run.salt, true);

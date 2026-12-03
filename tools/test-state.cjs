@@ -448,7 +448,7 @@ test('随机对手：武技总数跟等级走，高等级能出橙装与宝石',
   for (let i = 0; i < 240; i++) {
     const foe = S.genAI(70, '', { levelJitter: 0 });
     for (const gear of foe.gears || []) {
-      if (!gear.orange) continue;
+      if (S.gearInst(gear.id).quality !== 4) continue;
       orange++;
       if (gear.gem) { gem++; gemLevels.push(S.gemLevel(gear.gem.id)); }
     }
@@ -460,7 +460,15 @@ test('随机对手：武技总数跟等级走，高等级能出橙装与宝石',
   const low = S.genAI(10, '', { levelJitter: 0 });
   assert.equal(low.weapons.length + low.skills.length, g.GData.wsLimit(10),
     '10 级随机对手的武技总数必须是 wsLimit(10)');
-  assert.ok((low.gears || []).every((gear) => !gear.orange), '10 级不能出橙装');
+  assert.ok((low.gears || []).every((gear) => S.gearInst(gear.id).quality !== 4), '10 级不能出橙装');
+  S.state().level = 90;
+  for (let i = 0; i < 60; i++) {
+    const foe = S.genAI(49, '', { levelJitter: 0 });
+    assert.ok(foe.gears.every((gear) => {
+      const info = S.gearInst(gear.id);
+      return info.quality < 4 && info.useLevel <= foe.level;
+    }), '对手装备应按对手等级筛选，不能继承玩家的高等级规则');
+  }
 });
 
 /* 用户 2026-11 口径：人机随机昵称不超过 7 个汉字；「前缀+核心+称号」的组合词
@@ -2109,11 +2117,11 @@ test('方天画戟在攻击前蓄力，武器升级伤害与原表一致', () =>
   assert.equal(g.State.weaponInst('2').harmLo, 12);
 });
 
-test('高速行动不会饿死较慢的一方，速度翻倍约行动两倍', () => {
+test('高速行动不会饿死较慢的一方，速度翻倍的出手次数低于两倍', () => {
   const g = game(); g.math.random = () => 0.8;
   const result = g.Sim.simulate(fighter({ speed: 200, hp: 100000 }), fighter({ speed: 100, hp: 100000 }));
   const counts = [0, 0]; result.rounds.forEach((r) => counts[r.attacker]++);
-  assert.equal(counts[0], 40); assert.equal(counts[1], 20);
+  assert.ok(counts[0] > counts[1] && counts[0] / counts[1] < 1.6);
 });
 
 test('无敌模式：玩家血量只增不减（残血进场也先顶满），超时不会按血量比例判负', () => {
@@ -2223,12 +2231,12 @@ test('出手权重：未用 100；普通/真化武技 1 次后 0；六种投掷 
   const d16 = (lv, n) => S.jueDuiChanceOf({ skills: { 16: lv }, effects: {}, skillBoost: {} }, n);
   assert.deepEqual([1, 5, 10].map((lv) => d16(lv, 0)), [20, 22, 24.5]);
   assert.deepEqual([11, 13, 15].map((lv) => d16(lv, 1)), [5, 15, 24]);
-  assert.equal(d16(10, 1), 0.5); assert.equal(d16(15, 2), 0.5);
+  assert.equal(d16(10, 1), 0); assert.equal(d16(15, 2), 0);
   const s7 = (lv, n) => S.shellChanceOf({ skills: { 7: lv }, effects: {}, skillBoost: {} }, n);
   assert.deepEqual([1, 5, 10].map((lv) => s7(lv, 0)), [20, 22, 24.5]);
   /* 真化：首次仍是 24.5；「可多次使用」按原表 N% = 20/40/60/80/100（不是旧的 5/10/15/20/24）。 */
   assert.deepEqual([11, 13, 15].map((lv) => s7(lv, 1)), [20, 60, 100]);
-  assert.equal(s7(10, 1), 1); assert.equal(s7(15, 2), 100);
+  assert.equal(s7(10, 1), 0); assert.equal(s7(15, 2), 0);
   /* 流星锤三连击：固定随机 0 必中 2% 那一下，一次行动打出 3 段。 */
   const meteor = fighter({ power: 100, weapons: [{ id: 10, level: 1 }], mods: { mustHitFirst: 1 }, hp: 100000 });
   const dummy = fighter({ power: 1, agility: 1, speed: 1, hp: 1000000, maxHp: 1000000 });
@@ -2878,50 +2886,40 @@ test('村庄建筑：祭坛当日状态、神迹属性点、幻兽升级/孵化/
   const skillInfo = S.pets().find((p) => p.key === 'skillProbe');
   same([skillInfo.skillValue, skillInfo.skillNextValue, skillInfo.skillLevelupRemark],
     [11, 12, '额外承受伤害提高至X%'], '详情页要知道 X 的当前值/下一级值，说明里的 X 由页面替换');
-  // 幻兽战斗加成与随机敌人幻兽
+  // 随机敌人携带幻兽。
   const team = S.setPetTeam([evo.pet.key]);
   if (!team.ok) S.setPetTeam([]);
-  const bonus = S.petBattleBonus(S.petTeam());
-  assert.ok(bonus.power + bonus.agility + bonus.speed + bonus.hp > 0, '出战幻兽要给战斗加成');
-  const target = { power: 10, agility: 10, speed: 10, hp: 100, maxHp: 100 };
-  S.applyPetBonuses(target, S.petTeam());
-  assert.ok(target.maxHp >= 100 && target.power >= 10, '战斗面板能落到属性上');
   const foes = S.randomPetLoadout(50);
   assert.ok(foes.length >= 1 && foes.length <= 3, '随机敌人 1~3 只幻兽');
   assert.ok(foes.every((p) => p.level >= 1 && p.name), '随机敌人幻兽有等级和名字');
 });
 
-/* 回光术（skill 4）的效果是「装死后按上限 X% 回血」，不是开战加生命上限：
- * 以前 petBattleBonus 按 grade×8 + level×4 预加 maxHp，玩家看到的就是开战直接加上限，
- * 带几只还叠几份（用户 2026-10-29 反馈）。现在这类触发型技能不预加血量。 */
-test('回光术不在开战加生命上限，也不会带多只叠加', () => {
-  const g = game(), S = g.State;
-  const target = { power: 10, agility: 10, speed: 10, hp: 700, maxHp: 700 };
-  const healPet = { grade: 4, level: 10, skillId: 4 };
-  const bonus = S.petBattleBonus([healPet, healPet, healPet]);
-  assert.equal(bonus.hp, 0, '回光术不能给开战生命上限加成');
-  S.applyPetBonuses(target, [healPet, healPet, healPet]);
-  assert.equal(target.maxHp, 700, '开战上限保持原值');
-  assert.equal(target.hp, 700, '当前血量也不因回光术预加');
-  const foe = S.genAI(70, '', { levelJitter: 0 });
-  assert.equal(foe.maxHp, foe.hp, '随机对手生成时就要带满血上限');
+test('装备满时保留材料与待领宝箱，腾出空间后可领取', () => {
+  const g = game(), S = g.State, s = S.state();
+  while (s.gears.length < S.gearCapacity()) assert.ok(S.addGear(1));
+  const gold = s.goldPoint;
+  s.props[24] = 10;
+  assert.equal(S.composeGear(24).ok, false);
+  assert.equal(s.props[24], 10);
+  assert.equal(s.goldPoint, gold);
+  s.chestPending = { propId: 90, reward: { kind: 'gear', id: 213, count: 1, name: '装备' } };
+  assert.equal(S.confirmChest().ok, false);
+  assert.ok(s.chestPending);
+  s.gears.pop();
+  assert.equal(S.confirmChest().ok, true);
+  assert.equal(s.chestPending, undefined);
 });
 
-/* 随机挑战的预告读 `genAI` 的同一只 foe；幻兽若等 `Main.startBattle` 才抽，
- * 预告看到的力敏速命就是没加幻兽的旧值，进战斗后凭空变高。 */
-test('随机挑战预告与实战同源：genAI 生成时就抽幻兽并落到面板', () => {
-  const g = game(), S = g.State;
-  const foe = S.genAI(40, '', { levelJitter: 0, statScale: 1.08 });
-  assert.ok(Array.isArray(foe.pets) && foe.pets.length >= 1 && foe.pets.length <= 3,
-    'genAI 生成时就要带 1~3 只幻兽：' + JSON.stringify(foe.pets));
-  assert.equal(foe.__petBonusesApplied, true, '幻兽加成要在生成时落到面板（预览读的就是这份）');
-  const bonus = S.petBattleBonus(foe.pets);
-  assert.ok(foe.petBonus && foe.petBonus.power === bonus.power && foe.petBonus.hp === bonus.hp,
-    '面板要记录已经加过的幻兽加成，供预览/实战共用');
-  const before = { power: foe.power, agility: foe.agility, speed: foe.speed, hp: foe.hp, maxHp: foe.maxHp };
-  S.applyPetBonuses(foe, foe.pets);
-  same({ power: foe.power, agility: foe.agility, speed: foe.speed, hp: foe.hp, maxHp: foe.maxHp }, before);
-  assert.ok(foe.maxHp >= foe.hp && foe.hp > 0, '幻兽加血后仍是合法满血面板');
+test('幻兽特技不额外增加随机对手的面板属性', () => {
+  const g = game(), S = g.State, oldRandom = g.math.random;
+  try {
+    g.math.random = () => 0.3;
+    const withPets = S.genAI(40, '', { levelJitter: 0 });
+    g.math.random = () => 0.3;
+    const withoutPets = S.genAI(40, '', { levelJitter: 0, pets: false });
+    assert.ok(withPets.pets.length > 0);
+    for (const key of ['power', 'agility', 'speed', 'hp', 'maxHp']) assert.equal(withPets[key], withoutPets[key], key);
+  } finally { g.math.random = oldRandom; }
 });
 
 /* 原版 25 级后才开放幻兽牧场（MainMovie.as:1362 的提示）；随机敌人也不能提前带。 */
@@ -2986,6 +2984,26 @@ test('狼牙棒持续伤害对双方同口径：命中后给对方挂 DOT，并�
       '敌方狼牙棒命中后应给我方挂上 DOT');
     assert.ok(theirs.rounds.some((r) => r.action === 'dot' && r.attacker === 0 && r.selfDot && r.dmg > 0),
       '我方行动时应结算敌方挂上的 DOT');
+  } finally { g.math.random = oldRandom; }
+});
+
+test('狼牙棒首段流血致死时触发装死并允许反手', () => {
+  const g = game(), oldRandom = g.math.random;
+  g.math.random = () => 0.1;
+  try {
+    const attacker = { name: '棒手', level: 30, hp: 9999, maxHp: 9999, power: 100, agility: 1, speed: 100,
+      weapons: [{ id: 12, level: 5 }], skills: [], effects: {}, mods: { mustHitAll: 1 } };
+    let found;
+    for (let hp = 2; hp <= 400 && !found; hp++) {
+      const defender = { name: '装死', level: 30, hp, maxHp: hp, power: 1, agility: 1, speed: 1,
+        weapons: [], skills: [{ id: 6, level: 1 }], effects: {} };
+      const result = g.Sim.simulate(attacker, defender);
+      const index = result.rounds.findIndex((r) => r.attacker === 0 && r.clubFirstTick > 0 && r.fakeDie && r.fakeDieSide === 1);
+      if (index >= 0) found = { result, index };
+    }
+    assert.ok(found, '应存在由首跳触发装死的血量');
+    const next = found.result.rounds.slice(found.index + 1).find((r) => r.attacker === 1);
+    assert.ok(next && next.action !== 'dot', '装死反手前不应被刚挂上的流血杀死');
   } finally { g.math.random = oldRandom; }
 });
 

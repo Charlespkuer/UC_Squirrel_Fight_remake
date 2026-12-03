@@ -306,7 +306,7 @@ const { buildFrames } = SfRender;
     '升级动画期间建筑壳必须禁用 CSS filter（否则 WebView 会复用旧滤镜区域，出现矩形色块）');
   assert.match(refine, /g\.sf-repairing-host\s*\{[^}]*filter:\s*none/,
     '升级动画期间宿主建筑自己的 cx 滤镜也必须停用（filters 区域逐帧变化会留下矩形色块）');
-  for (const [mc, at] of Object.entries({ mc1: [450, 250, 1], mc3: [190, 120, 0.7], mc4: [400, 100, 1] })) {
+  for (const [mc, at] of Object.entries({ mc1: [450, 250, 1], mc3: [190, 120, 0.7], mc4: [360, 100, 1] })) {
     const scale = at[2].toString().replace('.', '\\.');
     assert.match(main, new RegExp(mc + ':\\s*\\{ x: ' + at[0] + ', y: ' + at[1] + ', scale: ' + scale + ' \\}'),
       mc + ' 的挂载参数要照原版 showUpgrading()（镜像、偏移、缩放）');
@@ -1506,7 +1506,7 @@ async function checkClassicFight() {
    *   原版是出手动画第 3~25 帧的帧脚本提前调 `_root.useSkillDefense()`，复刻照抄过一版；
    *   用户口径："绝对防御与龟甲术的动画触发实际太早了，参考现代版的做法" —— 现代播放器
    *   （`battle.js`）就是"挨打那一拍同时起手"，所以这里也改成 `impact()` 里举盾。 */
-  assert.ok(/if \(!guarded\) guarded = defender\.useSkillDefense\(r\);/.test(uf) &&
+  assert.ok(/if \(!guarded && !\(clubTick && clubFakeSide === def\)\) guarded = defender\.useSkillDefense\(r\);/.test(uf) &&
     !/const onGuard = /.test(uf) && !/guard: onGuard/.test(uf),
     '防御技要在命中那一刻起手（不许再在出手动画中途提前举盾）');
   assert.ok(uf.indexOf('guarded = defender.useSkillDefense(r)') > uf.indexOf('const impact = () => {'),
@@ -2249,8 +2249,12 @@ function checkClassicArenaPicker() {
   assert.ok(descLines.length === 7 && descWidest <= 16.5,
     '竞技说明要落在右侧面板内：7 行、每行 ≤16.5 个全角字宽（当前 ' + descLines.length + ' 行 / ' + descWidest.toFixed(2) + ' 字宽）');
   assert.ok(/stopAt\(statu, run\.matching \? 1 : 2\)/.test(uf)
-    && /keepIds: \['7570'\]/.test(uf) && /dot\.clip\.playing = true/.test(uf),
-    '4 人匹配页的省略号要放行原版 7570 的 12 帧动画（. .. ...），不能整页冻死');
+    && !/keepIds: \['7570'\]/.test(uf) && !/dot\.clip\.playing = true/.test(uf),
+    '4 人匹配页停静态帧，避免整页 SVG 每帧重建');
+  assert.ok(/onFire: \(\) => leaveArenaMatch\(\)/.test(uf)
+    && /openOriginalConfirm\(\{ label: '离开竞技场'/.test(uf)
+    && /CE\.abandonArenaRun\(\)/.test(uf),
+    '匹配页返回先确认弃赛，并通过统一入口清除赛事');
   assert.ok(!/fragmentCompete/.test(uf), '规则页不该再并排挂第二颗开始竞技');
   assert.ok(/function chooseArena\(\)/.test(ce)
     && /data-arena-kind="0"[\s\S]{0,300}?icon\(36\)/.test(ce)
@@ -2587,7 +2591,7 @@ function checkLevelUpStyle() {
     /mountSymbol\(host, '7795'/.test(lv) &&
     /byName\('fourProperties'\)/.test(lv) &&
     /hasLevelUp\(options\)/.test(fr) &&
-    /SfLevelUp\.open\(options\.ups, \(\) => \{[\s\S]{0,220}?promptLevelUpChoices\(\)/.test(fr) &&
+    /SfLevelUp\.open\(ups, done\)/.test(fr) &&
     /levelUpUi \? '' : stageUpsHtml/.test(cu) &&
     /\.sf-levelup-view\{[^}]*z-index:60/.test(css),
     '升级奖励要挂原版 7795 升级页，并保留现代奖励与后续三选一/加点'
@@ -2678,14 +2682,13 @@ function checkHelpContent() {
   const cu = fs.readFileSync(path.join(ROOT, 'js/classic-ui.js'), 'utf8').replace(/\r\n/g, '\n');
   const list = (cu.match(/const GUIDE_ITEMS = \[([^\]]*)\]/) || [])[1] || '';
   const ids = list.split(',').map((x) => Number(x.trim()));
-  const from = cu.indexOf('<p><b>宝石');
-  const to = cu.indexOf("' + blackHelp", from);
-  const help = from >= 0 && to > from ? cu.slice(from, to) : '';
+  const helpStart = cu.indexOf('function openHelp()');
+  const help = cu.slice(helpStart, cu.indexOf('function fallback', helpStart));
   assert.ok(
     !ids.includes(6) && !ids.includes(9) &&
     help && !help.includes('**') && !help.includes('composeType') &&
-    /套装收益（仅现代界面）/.test(help) && /挑战塔<\/b>/.test(help) && /无尽塔<\/b>/.test(help) &&
-    /宝石<\/b>：45 级后/.test(help) &&
+    /套装收益（仅现代界面）/.test(help) && /\['挑战塔',/.test(help) && /\['无尽塔',/.test(help) &&
+    /\['宝石', '45 级后/.test(help) &&
     ids.includes(51) && /属性碎片/.test(cu) && /10 个属性碎片/.test(cu),
     '帮助页要删掉绿松果/松鼠拳套，宝石/套装/黑装精简，并补挑战塔/无尽塔与属性碎片介绍'
   );
@@ -2746,11 +2749,11 @@ function checkShieldDisplay() {
   assert.ok(
     has(fr, 'function drawShieldBar') && !has(fr, 'refreshShieldBadge') && !has(fr, 'sf-shield-badge') &&
     has(fr, "setText(txt, (left + shield) + '/' + total") &&
-    has(fr, 'const shownDmg = (Number(r.dmg) || 0) + (Number(r.shellAbsorb) || 0)') &&
+    has(fr, 'const shownDmg = (Number(r.dmg) || 0) - clubTick + (Number(r.shellAbsorb) || 0)') &&
     has(btl, 'fillRect(right ? x + width * (1 - pct) : x, y, width * sp, height)') &&
     has(btl, 'fmtBig(hps[side] + (Number(shields[side]) || 0))') &&
     !has(btl, '＋护盾 ') &&
-    has(btl, 'const shownDmg = (Number(r.dmg) || 0) + (Number(r.shellAbsorb) || 0)'),
+    has(btl, 'const shownDmg = (Number(r.dmg) || 0) - clubTick + (Number(r.shellAbsorb) || 0)'),
     '护盾：蓝条画在黄色血条最左一段、血量 = (血量+护盾)/上限、删掉独立「盾 N」小牌，打到盾上仍飘红字'
   );
 }
@@ -2828,7 +2831,7 @@ function checkGuideLateSteps() {
     /SfGuide\.onPage\(key\)/.test(cu) && /SfGuide\.onPage\('status'\)/.test(cu) &&
     /SfGuide\.onPage\('village'\)/.test(ui) && /SfGuide\.onStatusTab\(which\)/.test(st) &&
     /SfGuide\.onLevelup\(options && options\.ups\)/.test(fr) &&
-    /SfGuide\.onLevelupDone\(options\.ups\)/.test(fr) &&
+    /SfGuide\.onLevelupDone\(ups\)/.test(fr) &&
     /#ui>\.sf-guide-view\.above\{z-index:65\}/.test(css),
     '引导 8~26 要接背包详情/使用/提示、升级页「确定」、状态页页签与村庄四地点，并按等级事件推进'
   );
@@ -2898,7 +2901,7 @@ function checkVillageBuildings() {
   const gd = fs.readFileSync(path.join(ROOT, 'js/gamedata.js'), 'utf8').replace(/\r\n/g, '\n');
   const fr = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-fight.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
-    /homeMc\.num1/.test(main) && /const altarNum = rel\('num1'\)/.test(main) && /blankNames: \[\]/.test(main) &&
+    /State\.building\('altar'\)/.test(main) && /const altarNum = rel\('num1'\)/.test(main) && /blankNames: \[\]/.test(main) &&
     /showBuildingLevel/.test(vil) && /function openHatch\(/.test(vil) && /function openTeam\(/.test(vil) &&
     /function openFeed\(/.test(vil) && /function openEvolve\(/.test(vil) &&
     /frame: 8, title: '幻兽牧场 · 孵化'/.test(vil) && /frame: 5, title: '幻兽牧场 · 喂养'/.test(vil) &&
@@ -2912,8 +2915,8 @@ function checkVillageBuildings() {
     /function hatchPet\(/.test(st) && /hatchPoint/.test(st) && /petsCapacity/.test(st) &&
     /const PETS = \[/.test(gd) &&
     /try \{ paintBuildingNumbers\(\); paintBuildTimers\(\); \} catch/.test(main) &&
-    /function petBattleBonus\(/.test(st) && /function randomPetLoadout\(/.test(st) &&
-    !/showPetLineup\(/.test(fr) && /applyPetBonuses\(me/.test(fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8')),
+    /function randomPetLoadout\(/.test(st) && !/function petBattleBonus\(/.test(st) &&
+    !/showPetLineup\(/.test(fr) && /me\.pets = State\.petTeam/.test(fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8')),
     '村庄要显示祭坛/神迹/幻兽等级，升级能落地，幻兽牧场要有孵化/编队/喂养/进化并接入战斗/敌人随机'
   );
   /* 重挂牧场页时 `mountSymbol(host,…)` 会清掉旧宿主子节点，缓存探针因此脱离 DOM，
@@ -2972,7 +2975,7 @@ function checkClassicTowerShell() {
     /Array\.isArray\(raw\)/.test(ff) && /gearTypeOf\(g\)/.test(ff) && /const addr = \(gtype === 0 \|\| gtype === 1\)/.test(ff) &&
     /matching: true/.test(ce) && /function resumeArena/.test(ce) && /run\.matching/.test(ch) && /current\.arenaPage = page/.test(ch) &&
     /ARENA_AUTO_FIGHT_MS = 3000/.test(ch) && /scheduleArenaAutoFight\(run\)/.test(ch) &&
-    /if \(run && run\.matching\) return;/.test(ch) &&
+    !/if \(run && run\.matching\) return;/.test(ch) &&
     /if \(classic && !run\.busy && !run\.settled && arenaMatchPage\(\)\)/.test(ce),
     '幻兽左上信息不能被裁掉；经典征战塔不能带现代菜单条，并要用经典外壳/返回村庄征战；竞技赛事页展示 3 秒后自动进战斗'
   );
@@ -3479,7 +3482,7 @@ function checkMobileComposeWorkflow() {
 /* ---------- 帮助页：黑装长段落换成装备融合机制介绍 ---------- */
 {
   const cu = fs.readFileSync(path.join(ROOT, 'js/classic-ui.js'), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(cu, /<p><b>装备融合<\/b>：3 件同品质、未穿戴的装备可融合成 1 件更高品质装备/,
+  assert.match(cu, /<p><b>装备融合<\/b>：3 件同品质、未穿戴的装备可融合/,
     '帮助页要有装备融合机制介绍');
   assert.ok(!/<b>黑装<\/b>：3 件橙装在「装备融合」里可合成/.test(cu),
     '帮助页不再保留旧的「黑装」长段落');

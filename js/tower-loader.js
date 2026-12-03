@@ -3,6 +3,7 @@
   'use strict';
   const CSS = 'css/tower.css';
   const SCRIPTS = [
+    'js/tower-rewards.js',
     'js/tower-data.js',
     'js/tower-hero.js',
     'js/tower.js',
@@ -47,6 +48,10 @@
     if (promise) return promise;
     promise = loadCss()
       .then(async () => { for (const src of SCRIPTS) await loadScript(src); return true; })
+      .then(async (ok) => {
+        if (window.Engine && Engine.loadAnim) { try { await Engine.loadAnim(); } catch (e) {} }
+        return ok;
+      })
       .catch((e) => { promise = null; throw e; });
     return promise;
   }

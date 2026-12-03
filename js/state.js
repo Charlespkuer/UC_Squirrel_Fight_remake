@@ -35,7 +35,7 @@
   const STAT_FIELDS = { power: 'power', agility: 'agility', speed: 'speed', hp: 'maxHp' };
   const STAT_GAIN = { power: 1, agility: 1, speed: 1, hp: 5 };
   /* **永久属性点硬上限 651**（ssfight 90 级总账）：
-   * 装备主属性、被动技能、套装、药丸状态、幻兽是对战斗面板的外部加成，不占这 651 点预算。
+   * 装备主属性、被动技能、套装和药丸状态不占这 651 点预算。
    * 它必须**高于所有正常产出**（包括旧属性书/转生记录），但任何来源——含调试——都不能越过。 */
   const STAT_HARD_CAP = 651;
   /* 生命 5 点 = 1 点（总属性 / 651 上限 / 平均分配同一口径）。
@@ -128,6 +128,13 @@
         count: Math.max(0, Math.min(3, integer(src.count, 0))),
       };
     })();
+    next.towerWeek = (() => {
+      const tr = window.TowerRewards;
+      if (tr && typeof tr.normalizeWeek === 'function') return tr.normalizeWeek(raw.towerWeek);
+      const src = object(raw.towerWeek) ? raw.towerWeek : {};
+      const week = typeof src.week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.week) ? src.week : '';
+      return { week, tickets: Math.max(0, integer(src.tickets, 0)), runs: [] };
+    })();
     next.blackTowerLayer = Math.max(0, integer(raw.blackTowerLayer, 0));
     next.blackBox100 = raw.blackBox100 === true;
     // 体力上限由等级直接决定（满级 90 级 = 200），再叠上超级松鼠的增量；旧档的旧曲线超额值在这里被收回。
@@ -176,6 +183,12 @@
       return out;
     })();
     next.rankPurchaseMonth = typeof raw.rankPurchaseMonth === 'string' ? raw.rankPurchaseMonth : '';
+    next.rankStatUsed = Math.max(0, integer(raw.rankStatUsed, 0));
+    next.rankStatMigrated = raw.rankStatMigrated === true;
+    next.arenaCupToday = Math.max(0, integer(raw.arenaCupToday, 0));
+    next.arenaCupDate = typeof raw.arenaCupDate === 'string' ? raw.arenaCupDate : '';
+    next.goldCupToday = next.arenaCupToday;
+    next.goldCupDate = next.arenaCupDate;
     /* 旧存档最多 12 个汉字，保留原样；新昵称在标题页/改名时已按 7 个字收口。
      * 这里只防超大/损坏名字（导入或旧调试档），并去掉首尾空白。 */
     {
@@ -1220,10 +1233,16 @@
     return pool.length ? pool[Math.floor(Math.random() * pool.length)] : PETS[0];
   }
   /** 孵化：200 孵化点，按星级权重随机一只 1 级幻兽；存储格满/点数不足返回失败。 */
+  function petCapacity() { return Math.min(PET_MAX_CAPACITY, integer(S && S.petsCapacity, 6, 1)); }
+  function petCapacityError() {
+    const count = (S && S.pets || []).length, capacity = petCapacity();
+    return count >= capacity ? '幻兽存储格已满（' + count + '/' + capacity + '），请先喂养、进化或升级牧场' : '';
+  }
   function hatchPet() {
     ensurePetTables();
     if (!S || !Array.isArray(S.pets)) return { ok: false, msg: '幻兽数据还没准备好' };
-    if (S.pets.length >= Math.min(PET_MAX_CAPACITY, integer(S.petsCapacity, 6, 1))) return { ok: false, msg: '幻兽存储格已满，先升级牧场或开启存储格' };
+    const full = petCapacityError();
+    if (full) return { ok: false, msg: full };
     if (integer(S.hatchPoint, 0) < 200) return { ok: false, msg: '孵化点不足（每次孵化需要200点）' };
     const roll = Math.random();
     const grade = roll < 0.55 ? 1 : roll < 0.82 ? 2 : roll < 0.95 ? 3 : 4;
@@ -1327,46 +1346,6 @@
     return { ok: true, pet: petInfo(pet), cost, materials: mats.map((p) => p.name) };
   }
 
-  /** 幻兽队伍对战斗的被动加成：本轮先按原版「特技类型」折算成力/敏/速/生命，
-   * 让队伍真正影响战斗；后续再把各技能的触发式效果逐条搬进 Sim。 */
-  function petBattleBonus(petList) {
-    ensurePetTables();
-    const out = { power: 0, agility: 0, speed: 0, hp: 0 };
-    for (const p of (Array.isArray(petList) ? petList : [])) {
-      if (!p) continue;
-      const grade = Math.max(1, Number(p.grade) || 1);
-      const lv = Math.max(1, Number(p.level) || 1);
-      const sid = Number(p.skillId) || 0;
-      if ([1, 2, 3, 9].includes(sid)) out.power += Math.ceil(grade * 1.5 + lv / 5);
-      /* 【2026-10-29 用户口径】回光术（4）/ 凌波微步（5）/ 油光满面（10）的效果
-       * 都在**触发时**结算（装死回血 / 闪避回血 / 行动净化），**不再预先加生命上限**：
-       * 以前这里按 grade×8 + level×4 加 maxHp，玩家看到的就是「开战直接加血上限」，
-       * 而且带几只就叠几份。现在这三类只保留通用的那点速度，血量完全由战斗中的触发决定。 */
-      else if ([4, 5, 10].includes(sid)) { /* 触发型技能：不预加面板 */ }
-      else out.agility += Math.ceil(grade * 1.2 + lv / 6);
-      out.speed += Math.ceil(grade / 2);
-    }
-    return out;
-  }
-  /** 把幻兽加成落到一场战斗的参战者上（玩家与 AI 共用）。 */
-  function applyPetBonuses(target, petList) {
-    if (!target || target.__petBonusesApplied) return target;
-    const bonus = petBattleBonus(petList);
-    target.__petBonusesApplied = true;
-    target.petBonus = bonus;
-    for (const key of ['power', 'agility', 'speed']) target[key] = Math.max(1, Math.round((Number(target[key]) || 1) + bonus[key]));
-    if (bonus.hp) {
-      /* ⚠ 目标可能**没有 maxHp**（随机 AI 的 `genAI` 以前只给 `hp`）。不能再用
-       * `(Number(target.maxHp) || 1) + bonus.hp` —— 那会把敌人的上限误设成
-       * 「1 + 幻兽加血」（几十点），Sim 再把它的当前血量夹到几十点；经典血条则是
-       * 从完整血量一帧掉到 0。没有上限时把 `hp` 当作满血，再加幻兽的血量加成。 */
-      const current = Math.max(1, Math.round(Number(target.hp) || 1));
-      const max = Math.max(current, Math.round(Number(target.maxHp) || 0));
-      target.maxHp = Math.max(1, max + bonus.hp);
-      target.hp = Math.max(1, current + bonus.hp);
-    }
-    return target;
-  }
   /** 随机敌人的幻兽：1~3 只，等级随敌人等级成长；只给 Main 的随机对手用，
    * 不改变 genAI 的纯数值基线（平衡套件仍可单独测）。 */
   function randomPetLoadout(level, count) {
@@ -2594,11 +2573,13 @@
       save();
       return { ok: true, success: true, msg: '合成成功：' + propMap.getValue(id + 1).name + ' ×1' };
     }
+    S.props[id] += 2;
     if (Math.random() < 0.5) {
-      if (lv > 1) S.props[id - 1] = (S.props[id - 1] || 0) + 1;   // 退回一个降1级的
+      if (lv > 1) S.props[id - 1] = (S.props[id - 1] || 0) + 1;
       save();
       return { ok: true, success: false, msg: lv > 1 ? '合成失败！一颗宝石降为 ' + propMap.getValue(id - 1).name : '合成失败！一颗宝石碎裂了' };
     }
+    S.props[id] += 1;
     save();
     return { ok: true, success: false, msg: '合成失败，宝石没有变化' };
   }
@@ -2641,6 +2622,7 @@
 
   function composeGear(propId) {
     propId = Number(propId);
+    if (S.gears.length >= gearCapacity()) return { ok: false, msg: '装备已满，请先卖掉或融合几件' };
     const blackSet = (typeof GData !== 'undefined' && GData.BLACK_SHARD_SET) ? Number(GData.BLACK_SHARD_SET[propId]) : 0;
     if (blackSet) {
       if (!blackGearEnabled()) return { ok: false, msg: '现代界面没有黑装内容' };
@@ -2886,6 +2868,7 @@
     : Number(quality) === 4 ? FUSION_ORANGE_MUTANT_SETS : FUSION_MUTANT_SETS;
   /* 联机版融合的变异概率（三件材料都有可用目标时）。 */
   const FUSION_ONLINE_MUTANT_RATE = 0.02;
+  const FUSION_SCATTERED_MUTANT_RATE = 0.05;
   /* 旧版逐槽继承概率；联机版改成「前两条固定 + 第三条随机」，常量只为兼容旧界面导出。 */
   const FUSION_EXT_INHERIT_RATE = 0.5;
   const FUSION_EXT_UPGRADE_RATE = 0.5;
@@ -3079,17 +3062,27 @@
     const mutationSets = fusionMutantSets(targetQuality);
     const alternatives = pool.filter((id) => fusionSetFamily(gearSetOf(id)) !== family);
     const special = alternatives.filter((id) => mutationSets.includes(gearSetOf(id)));
-    const mutants = special.length ? special : alternatives;
-    const mutated = mutants.length > 0 && Math.random() < FUSION_ONLINE_MUTANT_RATE;
+    const rare = targetQuality === 5 && family === '狂战'
+      ? alternatives.filter((id) => [71, 72].includes(gearSetOf(id))) : [];
+    const mutants = rare.length ? rare : special.length ? special : alternatives;
+    const scattered = new Set(gs.map((g) => gearPart(g.id))).size === 3 &&
+      new Set(gs.map((g) => fusionSetFamily(gearSetOf(g.id)))).size === 3;
+    const mutated = mutants.length > 0 && Math.random() < (scattered ? FUSION_SCATTERED_MUTANT_RATE : FUSION_ONLINE_MUTANT_RATE);
     const available = mutated ? mutants
       : (inherited.length ? inherited : pool.filter((id) => !mutants.includes(id)));
     const candidates = available.length ? available : pool;
     const id = candidates[Math.floor(Math.random() * candidates.length)];
 
+    const fused = fusionGearAttr(gs, id);
+    const made = addGear(id, mergeExt(gs, targetQuality), fused.attr, fused.pct, true);
+    if (!made) return { ok: false, msg: '融合失败：装备数据异常' };
     S.goldPoint -= cost;
     S.gears = S.gears.filter((g) => !keys.includes(g.key));
-    const fused = fusionGearAttr(gs, id);
-    const made = addGear(id, mergeExt(gs, targetQuality), fused.attr, fused.pct);
+    for (const material of gs) {
+      if (material.gem && gemLevel(material.gem.id)) {
+        S.props[material.gem.id] = (S.props[material.gem.id] || 0) + 1;
+      }
+    }
     const card = q >= 5 && Math.random() < 0.2 ? 1 : 0;
     if (card) S.props[80] = (S.props[80] || 0) + card;
     bumpDaily('merge', 1, true);   // 每日任务：合成或融合 N 次装备
@@ -3155,7 +3148,8 @@
   function extExtraTextForGear(gear) {
     return extExtraText(gear && gear.ext, gemUnitsForGear(gear));
   }
-  function addGear(id, ext, attr, attrPct) {
+  function addGear(id, ext, attr, attrPct, replacingMaterials) {
+    if (!S || (!replacingMaterials && S.gears.length >= gearCapacity())) return null;
     if (!blackGearEnabled() && isBlackGearId(id)) return null;
     /* attr / attrPct 可以只给一个：给 attr（旧档、调试、融合产物）就反推百分比；
      * 都没给才重新掷 -5~+5 的整数百分比。 */
@@ -3461,6 +3455,7 @@
     const p = S.chestPending;
     if (!p) return { ok: false, msg: '没有待领取的开箱结果' };
     const reward = p.reward;
+    if (reward.kind === 'gear' && S.gears.length >= gearCapacity()) return { ok: false, msg: '装备已满，请先腾出空间再领取' };
     const roomBefore = reward.kind === 'points' ? Math.max(0, Math.floor(statCapRoom())) : null;
     if (!grantChestReward(reward)) return { ok: false, msg: '开箱奖励无效' };
     delete S.chestPending;
@@ -3474,6 +3469,7 @@
   function settlePendingChest(opts) {
     if (!S || !S.chestPending) return false;
     const ok = grantChestReward(S.chestPending.reward);
+    if (!ok) return false;
     delete S.chestPending;
     if (!(opts && opts.save === false)) save();
     return ok;
@@ -3551,6 +3547,7 @@
   }
   function applyBlackGearBox(gearId) {
     if (!blackGearEnabled()) return { ok: false, msg: '现代界面没有黑装内容' };
+    if (S.gears.length >= gearCapacity()) return { ok: false, msg: '装备已满，请先腾出空间' };
     const id = Number(gearId);
     const hit = blackGearBoxOptions().find((o) => o.id === id);
     if (!hit) return { ok: false, msg: '请选择一件凤凰或圣熊装备' };
@@ -4069,6 +4066,26 @@
     S.goldPoint += n;
     if (n > 0 && !(opts && opts.count === false)) trackEarn('gold', n);
     return n;
+  }
+  function arenaCupToday() {
+    if (!S) return 0;
+    return S.arenaCupDate === localDate() ? Math.max(0, integer(S.arenaCupToday, 0, 0)) : 0;
+  }
+  function addGoldCup(n) {
+    const amount = Math.floor(Number(n) || 0);
+    if (!S || !(amount > 0)) return 0;
+    S.goldCup = Math.max(0, Number(S.goldCup) || 0) + amount;
+    return amount;
+  }
+  function awardArenaCup(n) {
+    const amount = addGoldCup(n);
+    if (!amount) return 0;
+    const date = localDate();
+    if (S.arenaCupDate !== date) { S.arenaCupDate = date; S.arenaCupToday = 0; }
+    S.arenaCupToday = Math.max(0, integer(S.arenaCupToday, 0) + amount);
+    S.goldCupDate = S.arenaCupDate;
+    S.goldCupToday = S.arenaCupToday;
+    return amount;
   }
 
   // 代价是金宝箱单箱上限压到 12 点（总账与原版一致）。
@@ -4751,9 +4768,7 @@
       hp: base.maxHp, baseStats: { power: base.power, agility: base.agility, speed: base.speed, hp: base.maxHp },
       weapons, skills, isAI: true, effects: {},
     };
-    const playerLevel = S && Number.isFinite(S.level) ? S.level : 1;
-    const gearLevel = opts.gearSelfLevel ? finalLevel : Math.max(playerLevel, 1);
-    if (opts.gear !== false) foe.gears = randomAIGears(finalLevel, gearLevel);
+    if (opts.gear !== false) foe.gears = randomAIGears(finalLevel);
     for (const gear of foe.gears || []) {
       const info = gearInst(gear.id, gear.ext, gear.attr);
       if (!info) continue;
@@ -4789,19 +4804,12 @@
     /* 随机对手必须显式写 maxHp：缺上限时幻兽加血会把上限误设成 1+bonus.hp，
      * Sim 再把当前血量夹到几十点，经典血条会从满血一帧掉到 0。 */
     if (foe.maxHp == null) foe.maxHp = Math.max(1, Math.round(foe.hp));
-    /* 【随机挑战预告 = 实战】幻兽必须在**生成对手时**就抽定并落到面板上。
-     * 以前是 `Main.startBattle` 到开战前才 `randomPetLoadout` + `applyPetBonuses`：
-     * 随机挑战/好友预览看到的是没加幻兽的力敏速命，进战斗后敌人却凭空多出
-     * 1~3 只幻兽的属性（生命上限也一起涨），就是用户报的"预告属性和战斗内不符"。
-     * `__petBonusesApplied` 防重，startBattle 再调一次也不会二次加。 */
     if (opts.pets !== false && foe.isAI && !Array.isArray(foe.pets)) {
       try {
         foe.pets = randomPetLoadout(finalLevel);
-        applyPetBonuses(foe, foe.pets);
       } catch (e) { if (window.__errs) window.__errs.push('genAI pets: ' + (e && e.message)); }
     }
-    /* 最后再夹总属性：幻兽加成也算进对手面板，避免加完幻兽后又跌破正常玩家下限。
-     * `opts.bounds === false` 只给需要精确裸数值的调试/测量调用留出口；随机对手默认走。 */
+    // 随机对手默认夹取总属性范围。
     if (opts.bounds !== false) applyFoeTotalBounds(foe);
     return foe;
   }
@@ -4819,8 +4827,7 @@
     const lv = Math.floor(Number(level) || 0);
     if (lv < BERSERK_LEVEL) return 0;
     /* 按**整数百分点**算，免得出 0.30000000000000004 这种数（概率要拿去显示与断言） */
-    const span = Math.max(1, MAX_PLAYER_LEVEL - BERSERK_LEVEL);
-    const t = Math.min(1, Math.max(0, (lv - BERSERK_LEVEL) / span));
+    const t = Math.max(0, (lv - BERSERK_LEVEL) / (70 - BERSERK_LEVEL));
     const pct = Math.round(BERSERK_CHANCE_AT_50 * 100 + (BERSERK_CHANCE_AT_70 * 100 - BERSERK_CHANCE_AT_50 * 100) * t);
     return Math.min(BERSERK_CHANCE_MAX, pct / 100);
   }
@@ -4844,16 +4851,13 @@
     return 0;
   }
 
-  /* ---------- 随机对手的橙装 / 宝石期望 ----------
-   *   · 橙装：30 级起才可能出现，30 级每件约 1% → 50 级 8% → 70 级 25%（封顶 35%）；
-   *   · 宝石：45 级（原版宝石解锁）起才可能镶，橙装每件 20% → 70 级 70%；
-   * 只对**紫装档（info.quality >= 3）**掷橙装 —— 白/绿/蓝装不能直接变成橙装。 */
-  const AI_ORANGE_FROM_LEVEL = 30;
+  // 橙装必须满足装备等级；宝石只镶在橙装上。
+  const AI_ORANGE_FROM_LEVEL = 50;
   const AI_GEM_FROM_LEVEL = 45;
   function aiOrangeChance(level) {
     const lv = Math.max(0, Number(level) || 0);
     if (lv < AI_ORANGE_FROM_LEVEL) return 0;
-    const t = Math.max(0, Math.min(1, (lv - AI_ORANGE_FROM_LEVEL) / (MAX_PLAYER_LEVEL - AI_ORANGE_FROM_LEVEL)));
+    const t = Math.max(0, Math.min(1, (lv - 30) / (MAX_PLAYER_LEVEL - 30)));
     return Math.min(0.35, 0.01 + 0.24 * t);
   }
   function aiGemChance(level) {
@@ -4870,91 +4874,72 @@
     return Math.max(1, Math.min(7, base + jitter));
   }
 
-  function randomAIGears(foeLevel, refLevel) {
-    const level = Math.max(1, Math.min(foeLevel, Math.floor(refLevel || foeLevel || 1)));
+  let aiGearBySet;
+  function randomAIGears(level) {
+    if (!aiGearBySet) {
+      aiGearBySet = new Map();
+      gearMap.each((id) => {
+        const info = gearInst(id);
+        if (!aiGearBySet.has(info.setId)) aiGearBySet.set(info.setId, []);
+        aiGearBySet.get(info.setId).push(info);
+      });
+    }
     const minSetLevel = aiGearMinLevel(level);
-    const sets = [];
+    const normalSets = new Map();
+    let berserkPieces = [];
     gearSetMap.each((id, set) => {
       const lv = Number(set && set.level);
-      /* 橙装 q4 只给玩家融合链 / 明确的掉落使用；随机 AI 继续走原来的紫装档 +
-       * 实例橙色规则，避免把 q4 直接塞进 AI 池后整体难度无声上涨。 */
-      // 48/49（深海·机器猫 q3）留给玩家融合链，不进随机 AI 池，避免胜率标定漂。
-      if (set && Number.isFinite(lv) && lv <= level && lv >= minSetLevel && Number(set.quality) < 4 &&
-          !(window.GData && GData.RARE_GEAR_SET_IDS && GData.RARE_GEAR_SET_IDS.includes(Number(id)))) {
-        sets.push({ id: Number(id), level: lv, quality: parseInt(set.quality) || 0 });
+      const setId = Number(id);
+      // 深海和机器猫只从融合变异产出。
+      if (!Number.isFinite(lv) || lv > level || lv < minSetLevel || Number(set.quality) >= 4 || [48, 49].includes(setId)) return;
+      const pieces = (aiGearBySet.get(setId) || []).filter((info) => info.useLevel <= level);
+      if (!pieces.length) return;
+      if (setId === BERSERK_SET_ID) {
+        if (level < BERSERK_LEVEL) return;
+        berserkPieces = pieces;
+      } else {
+        if (!normalSets.has(lv)) normalSets.set(lv, []);
+        normalSets.get(lv).push(pieces);
       }
     });
-    if (!sets.length) return [];
-    // 正常玩家闯关到10级后基本穿满当前套装，对手的穿戴率不能差太多；
-    const alwaysFull = Math.max(1, Math.floor(Number(foeLevel) || 0)) >= AI_FULL_GEAR_LEVEL;
-    const wearChance = alwaysFull ? 1 : Math.min(0.95, 0.5 + level / 40);
-    const classicUniform = slotMode() === 'classic' && level >= BERSERK_LEVEL;
-    let tiers = null, berserkPool = null, normalPool = null, pieceChance = 0;
-    if (!classicUniform) {
-      // 套装按等级从高到低分档；低等级套装的加成远小于高档，不能等概率随机
-      tiers = [];
-      for (const set of sets.slice().sort((a, b) => b.level - a.level)) {
-        const top = tiers[tiers.length - 1];
-        if (top && top.level === set.level) top.sets.push(set);
-        else tiers.push({ level: set.level, sets: [set] });
-      }
-      /* 狂战套按部位掷：命中从狂战档挑，没命中从**剔除狂战之后**的档位池挑，
-       * 否则没命中的部位仍会落进最高档、等于白压。 */
-      berserkPool = tiers.filter((tier) => tier.sets.some((set) => set.id === BERSERK_SET_ID));
-      normalPool = tiers.map((tier) => ({ level: tier.level, sets: tier.sets.filter((set) => set.id !== BERSERK_SET_ID) }))
-        .filter((tier) => tier.sets.length);
-      if (!berserkPool.length && !normalPool.length) return [];
-      pieceChance = berserkChance(level);
-    }
+    const tiers = [...normalSets.keys()].sort((a, b) => b - a)
+      .map((lv) => normalSets.get(lv));
+    if (!tiers.length && !berserkPieces.length) return [];
+    const wearChance = level >= AI_FULL_GEAR_LEVEL ? 1 : Math.min(0.95, 0.5 + level / 40);
+    const pieceChance = berserkChance(level);
+    const orangeChance = aiOrangeChance(level);
     const out = [];
     const usedType = new Set();
     for (let slot = 0; slot < 4; slot++) {
       if (Math.random() > wearChance) continue;
-      let tier = null;
-      if (classicUniform) {
-        /* 均匀分布：池里**每一套**等概率（狂战只是其中之一，不再有单独概率） */
-        const picked = sets[Math.floor(Math.random() * sets.length)];
-        tier = { level: picked.level, sets: [picked] };
-      } else {
-        const useBerserk = berserkPool.length > 0 && Math.random() < pieceChance;
-        const pool = useBerserk ? berserkPool : normalPool;
-        if (!pool.length) break;                       // 两边池都空只在极端空池才发生，直接收工
+      let pieces = berserkPieces;
+      if (!berserkPieces.length || (tiers.length && Math.random() >= pieceChance)) {
         const roll = Math.random();
-        tier = roll < 0.75 ? pool[0]
-          : roll < 0.95 ? pool[Math.min(1, pool.length - 1)]
-          : pool[Math.floor(Math.random() * pool.length)];
+        const tier = roll < 0.75 ? tiers[0]
+          : roll < 0.95 ? tiers[Math.min(1, tiers.length - 1)]
+          : tiers[Math.floor(Math.random() * tiers.length)];
+        pieces = tier[Math.floor(Math.random() * tier.length)];
       }
-      const set = tier.sets[Math.floor(Math.random() * tier.sets.length)];
-      const gearsOfSet = [];
-      gearMap.each((k, v) => { if (parseInt(v.setId) === set.id) gearsOfSet.push(parseInt(v.id)); });
-      if (!gearsOfSet.length) break;
-      /* 这一件**一定落在还没穿过的部位**：直接在没用过的部位里挑（每套正好 4 件 = 4 部位，
-       * 40 级以上按口径必须四件齐，这里就不再留空。 */
-      const candidates = gearsOfSet.filter((id) => {
-        const it = gearInst(id);
-        return it && !usedType.has(it.type);
-      });
-      if (!candidates.length) break;
-      const gid = candidates[Math.floor(Math.random() * candidates.length)];
-      const info = gearInst(gid);
-      if (!info) continue;
+      const candidates = pieces.filter((info) => !usedType.has(info.type));
+      if (!candidates.length) continue;
+      let info = candidates[Math.floor(Math.random() * candidates.length)];
       usedType.add(info.type);
-      const extSlots = fusionSlots(info.quality);
-      const ext = extSlots ? randomExt(extSlots, info.quality >= 3 ? 3 : 2) : [];
-      const attrPct = rollGearAttrPct();                                    // 主属性同样 ±5% 浮动
-      const piece = { id: gid, used: true, ext, attr: gearAttrValueOf(gid, attrPct), attrPct };
-      const ref = Math.max(1, Math.floor(Number(refLevel) || level));
-      if (info.quality === 3 && Math.random() < aiOrangeChance(ref)) {
-        piece.orange = true;
-        if (Math.random() < aiGemChance(ref)) {
-          const lv = aiGemLevel(ref);
-          if (lv) piece.gem = { id: 100 + lv };
-        }
+      if (info.quality === 3 && orangeChance > 0 && Math.random() < orangeChance) {
+        const orange = gearInst(orangeGearLookup().get(info.name + '|' + info.type));
+        if (orange && orange.useLevel <= level) info = orange;
+      }
+      const ext = randomExtForQuality(info.quality);
+      const attrPct = rollGearAttrPct();
+      const piece = { id: info.id, used: true, ext, attr: gearAttrValueOf(info.id, attrPct), attrPct };
+      if (info.quality === 4 && Math.random() < aiGemChance(level)) {
+        const lv = aiGemLevel(level);
+        if (lv) piece.gem = { id: 100 + lv, units: rollGemAffixUnits(lv, ext.length) };
       }
       out.push(piece);
     }
     return out;
   }
+
 
   function stageProgress(stageId) {
     return clone(S.stages[stageId] || { npcIndex: 1, passed: false });
@@ -5159,7 +5144,7 @@
       if (rate > 0 && Math.random() * 100 < rate) goldBuff = true;
     }
     addGold(gold * (goldBuff ? 2 : 1));
-    const gem = complete ? rollGemDrop(20) : null;
+    const gem = complete ? rollGemDrop(10) : null;
     /* 金宝箱不再从超级关循环掉落：原版只在 71~90 级每级发 1 个（且可重开 500 次），
      * 这里同样只保留升级产出，否则「总属性点」会重新变成无上限。
      * 返回值里的 `chest` 字段保留给界面/回归读（现在恒为 null）。 */
@@ -5172,6 +5157,12 @@
   function abandonStageRun(stageId) {
     if (!S.stageRuns || !S.stageRuns[stageId] || S.stageRuns[stageId].attempt) return false;
     delete S.stageRuns[stageId];
+    save();
+    return true;
+  }
+  function abandonArenaRun() {
+    if (!S.classicArenaRun) return false;
+    delete S.classicArenaRun;
     save();
     return true;
   }
@@ -5873,6 +5864,146 @@
     '古树见习', '溪谷哨兵', '星屑旅人', '雪原新兵', '苔原猎手', '树冠信使',
   ]);
 
+  const RANK_MONTHLY_LIMIT_GOODS = Object.freeze([11, 12, 13, 14, 19, 20, 21, 22, 23]);
+  const RANK_CONVERT_PILL_GOODS = Object.freeze([15, 16, 17, 18]);
+  const RANK_STAT_GOODS = Object.freeze([7, 8, 9, 10]);
+  const RANK_STAT_OPEN_MONTH = '2026-11';
+  const RANK_STAT_PER_MONTH = 2;
+  function rankConvertPillPrice(weekKey) {
+    return String(weekKey || '') >= '2026-11-30' ? { cup: 50, gold: 50 } : { cup: 30, gold: 30 };
+  }
+  function rankConvertPillWeeklyLimit(weekKey) {
+    return String(weekKey || '') >= '2026-11-30' ? 2 : 1;
+  }
+  function rankMonthKey() {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit',
+      }).formatToParts(new Date(Date.now()));
+      const get = (type) => (parts.find((p) => p.type === type) || {}).value || '';
+      return get('year') + '-' + get('month');
+    } catch (_) {
+      const d = new Date(Date.now() + 8 * 3600000);
+      return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
+    }
+  }
+  function rankStatQuota() {
+    const current = rankMonthKey().split('-').map(Number);
+    const open = RANK_STAT_OPEN_MONTH.split('-').map(Number);
+    const months = current[0] && current[1]
+      ? (current[0] * 12 + current[1]) - (open[0] * 12 + open[1]) + 1 : 1;
+    return Math.max(1, months) * RANK_STAT_PER_MONTH;
+  }
+  function refreshRankShopDay() {
+    if (!S) return;
+    let dirty = false;
+    const week = rankWeekKey(), month = rankMonthKey();
+    for (const key of ['rankPurchaseTotals', 'rankPurchases', 'rankMonthPurchases']) {
+      if (!object(S[key]) || Array.isArray(S[key])) { S[key] = {}; dirty = true; }
+    }
+    if (S.rankStatMigrated !== true) {
+      let used = 0;
+      for (const id of RANK_STAT_GOODS) {
+        used += Math.max(0,
+          Math.floor(Number(S.rankPurchaseTotals[id]) || 0),
+          Math.floor(Number(S.rankMonthPurchases[id]) || 0),
+          Math.floor(Number(S.rankPurchases[id]) || 0));
+      }
+      S.rankStatUsed = used;
+      S.rankStatMigrated = true;
+      dirty = true;
+    }
+    if (!S.rankPurchaseMonth) {
+      const weekStart = String(S.rankPurchaseWeek || '');
+      const sameMonthWeek = !weekStart || weekStart >= month + '-01';
+      for (const id of RANK_MONTHLY_LIMIT_GOODS) {
+        const old = sameMonthWeek ? Math.max(0, Math.floor(Number(S.rankPurchases[id]) || 0)) : 0;
+        if (old > 0) S.rankMonthPurchases[id] = Math.max(old, Math.floor(Number(S.rankMonthPurchases[id]) || 0));
+      }
+      S.rankPurchaseMonth = month;
+      dirty = true;
+    } else if (S.rankPurchaseMonth !== month) {
+      S.rankMonthPurchases = {};
+      S.rankPurchaseMonth = month;
+      dirty = true;
+    }
+    if (String(S.rankPurchaseWeek || '') === week && week >= month + '-01' && Number(S.rankPurchases[19]) > 0) {
+      S.rankMonthPurchases[19] = Math.max(1, Math.floor(Number(S.rankMonthPurchases[19]) || 0));
+      dirty = true;
+    }
+    if (S.rankPurchaseWeek !== week) {
+      S.rankPurchases = {};
+      S.rankPurchaseWeek = week;
+      if (S.rankPurchaseDay !== undefined) delete S.rankPurchaseDay;
+      dirty = true;
+    }
+    if (dirty) save();
+  }
+  function rankGoodsOf(goodsId) {
+    const item = rankgoodsMap.getValue(String(goodsId)) || rankgoodsMap.getValue(Number(goodsId));
+    if (!item || !item.source || !RANK_CONVERT_PILL_GOODS.includes(Number(item.id))) return item;
+    const price = rankConvertPillPrice(rankWeekKey());
+    item.source[4] = String(price.cup);
+    item.source[5] = String(price.gold);
+    item.cup = String(price.cup);
+    item.gold = String(price.gold);
+    return item;
+  }
+  function rankLimitInfo(item) {
+    item = item || {};
+    const id = String(item.id);
+    const stat = RANK_STAT_GOODS.includes(Number(item.id));
+    const monthly = RANK_MONTHLY_LIMIT_GOODS.includes(Number(item.id));
+    const convertPill = RANK_CONVERT_PILL_GOODS.includes(Number(item.id));
+    const baseLimit = Math.max(0, Math.floor(Number(item.timesLimit) || 0));
+    const limit = stat ? rankStatQuota() : convertPill ? rankConvertPillWeeklyLimit(rankWeekKey()) : baseLimit;
+    const bag = stat ? null : monthly ? (S.rankMonthPurchases || {}) : (S.rankPurchases || {});
+    const bought = stat ? Math.max(0, Math.floor(Number(S.rankStatUsed) || 0))
+      : Math.max(0, Math.floor(Number(bag[id]) || 0));
+    return { stat, account: false, monthly, limit, bought,
+      remaining: limit > 0 ? Math.max(0, limit - bought) : Infinity,
+      month: monthly ? String(S.rankPurchaseMonth || '') : '' };
+  }
+  function rankBuy(goodsId) {
+    if (!S) return { ok: false, msg: '还没有存档' };
+    if (Number(S.level) < 30) return { ok: false, msg: '天梯商店需要达到30级。' };
+    refreshRankShopDay();
+    const item = rankGoodsOf(goodsId);
+    if (!item) return { ok: false, msg: '没有这件商品' };
+    const needCup = Math.max(0, Number(item.cup) || 0);
+    const needGold = Math.max(0, Number(item.gold) || 0);
+    const needIntegral = Math.max(0, Number(item.integral) || 0);
+    const lim = rankLimitInfo(item);
+    if (Number(S.integral) < needIntegral) return { ok: false, msg: '天梯积分尚未达到兑换要求。' };
+    if (Number(S.goldCup) < needCup || Number(S.goldPoint) < needGold) return { ok: false, msg: '金杯或金松果不足。' };
+    if (lim.limit > 0 && lim.bought >= lim.limit) {
+      return { ok: false, msg: lim.stat
+        ? '力/敏/速/血永久兑换的累计次数已用完（共 ' + lim.limit + ' 次），下个月 1 号 0 点再增加 ' + RANK_STAT_PER_MONTH + ' 次。'
+        : lim.monthly ? '该奖励本月只能兑换 ' + lim.limit + ' 次，下个月 1 号 0 点重置。'
+          : '该奖励本周的兑换次数已用完，下周一重置后可再兑换。' };
+    }
+    const gearId = Number(item.goodsId);
+    if (String(item.type) !== '2' && !propMap.getValue(gearId)) return { ok: false, msg: '道具数据异常，兑换失败。' };
+    if (String(item.type) === '2' && S.gears.length >= gearCapacity()) {
+      return { ok: false, msg: '装备已满（' + S.gears.length + '/' + gearCapacity() + '），先卖掉或融合几件' };
+    }
+    if (String(item.type) === '2' && !addGear(gearId, randomExt(2))) return { ok: false, msg: '装备数据异常，兑换失败。' };
+    S.goldCup -= needCup;
+    S.goldPoint -= needGold;
+    if (String(item.type) !== '2') {
+      const count = Math.max(1, Math.floor(Number(item.count) || 1));
+      S.props[gearId] = (Number(S.props[gearId]) || 0) + count;
+    }
+    if (lim.stat) S.rankStatUsed = lim.bought + 1;
+    else {
+      const bag = lim.monthly ? S.rankMonthPurchases : S.rankPurchases;
+      bag[String(item.id)] = Math.max(0, Math.floor(Number(bag[String(item.id)]) || 0)) + 1;
+    }
+    save();
+    return { ok: true, msg: '兑换成功：' + item.name, goldCup: S.goldCup, goldPoint: S.goldPoint,
+      bought: lim.bought + 1, limit: lim.limit, stat: lim.stat, monthly: lim.monthly, month: lim.month };
+  }
+
   /** 每周一 0 点（本地时间）为界，返回周一的 YYYY-MM-DD。 */
   function rankWeekKey(now) {
     const d = new Date(Number(now) || Date.now());
@@ -6084,7 +6215,7 @@
     upgradeInfo, doUpgrade, upgradeFails, UPGRADE_COIN, UPGRADE_FAIL_BONUS,
     isTrueLevel, TRUE_SKILL_MAX_LEVEL,
     fruitOptions, applyFruitChoice, cancelFruitChoice, pendingFruitChoices,
-    trackEarn, earnOn, ensureYesterdayEarnings, addGold,
+    trackEarn, earnOn, ensureYesterdayEarnings, addGold, addGoldCup, awardArenaCup, arenaCupToday,
     apprenticeTributeTable,
     TRIBUTE_LEVEL_SUM_FULL,
     undoPoint, undoDepth, hasUpgradableWS,
@@ -6119,7 +6250,7 @@
     building, buildingUnlocked, buildingTier, buildingUpInfo, upgradeBuilding,
     settleBuildings, buildingBuffClaimed, claimBuildingBuff, activeBuildingBuff,
     buildingDoubleRate, miracleRecord, normalizeFoeGears,
-    petLeadership, PET_UNLOCK_LEVEL, pets, petByKey, petTeam, hatchPet, setPetTeam, feedPet, evolvePet, petBattleBonus, applyPetBonuses, randomPetLoadout, PETS, PET_SKILLS,
+    petLeadership, petCapacity, petCapacityError, PET_UNLOCK_LEVEL, pets, petByKey, petTeam, hatchPet, setPetTeam, feedPet, evolvePet, randomPetLoadout, PETS, PET_SKILLS,
     gearPart, gearPartQuality, gearIdsOf, autoEnergyPotion,
     gearSetFamily, fusionFamilyInfo, setPieceCounts, setBonusOf, setBonusEffects, setBonusList, setBonusForGear,
     applySetBonuses, applyFoeSetBonuses,
@@ -6129,7 +6260,7 @@
     MASTER_SKILL_ID, MASTER_SKILL_NAME,
     genAI, randomAIName, fitAIName, clipAIName, AI_NAME_MAX,
     RANDOM_FOE_SCALE, stageProgress, setStageProgress, npcOf, highestStageId, stageRun, stageAccess, stageReward,
-    beginStageBattle, finishStageBattle, interruptStageBattle, abandonStageRun, stagePrentice, stagePrenticeFighter, stagePrenticeLost,
+    beginStageBattle, finishStageBattle, interruptStageBattle, abandonStageRun, abandonArenaRun, stagePrentice, stagePrenticeFighter, stagePrenticeLost,
     localDate, dailyStatus, dailyGiftExtra, challengeDailyCount, noteChallengeClear, refreshDaily: syncDailyStats, claimDaily, recordBattle, battleHistory, recordWoodBattle,
     /* 「消息」红点的记账（落存档，见 normalizeSave 里 msgSeenAt 那段注释）。 */
     msgSeenAt, markMessagesSeen,
@@ -6144,7 +6275,9 @@
     weaponList, skillList, setWeapon, setSkill, forgetWeapon, forgetSkill, setWS, forgetWS,
     composeConvertPill, composeSeed, challengeExp, challengeFightsPerLevel, usePropMany, energyHardCap, ENERGY_HARD_CAP, PROP_HARD_CAP,
     MAX_PLAYER_LEVEL, energyCapForLevel,
-    RANK_DIVISIONS, rankWeekKey, rankDivisionOf, rankBotPlan, rankSyncWeek,
+    RANK_DIVISIONS, rankWeekKey, rankMonthKey, rankDivisionOf, rankBotPlan, rankSyncWeek,
+    rankBuy, rankGoodsOf, rankConvertPillPrice, rankConvertPillWeeklyLimit, rankLimitInfo, refreshRankShopDay,
+    RANK_MONTHLY_LIMIT_GOODS, RANK_STAT_GOODS, RANK_STAT_PER_MONTH,
     rankBoard, rankOpponent, rankIntegralDelta, rankApplyResult, rankAwardStatus, claimRankCup,
     RANK_DAILY_LIMIT, RANK_FREE_PLAYS, RANK_PAID_COST, RANK_LATE_FROM, RANK_LATE_COST, rankFeeAt,
     statShares, forcedStat, lowestStat, pendingPoints, allocatePoint, allocateEvenly,

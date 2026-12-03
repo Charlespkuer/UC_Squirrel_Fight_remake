@@ -1187,9 +1187,7 @@
        * 与商店 / 结算点的「结算离场」。想看仓库里现有多少张，去「每日幸运抽奖」页。
        * ⚠ 别把 `endlessInfo` 的 ticketsOnExit / ticketsIfSettle 删掉：弹窗要用它们。 */
       const tokens = run ? Math.max(0, Math.floor(Number(run.retryToken) || 0)) : 0;
-      /* 铸币（原名「重新挑战币」）：无尽塔主界面右上角直接标出**本场拥有多少枚**，
-       * 鼠标悬停说明用途（失败时回滚本场 / 退出时 1:1 折成抽奖卷 / 商店售价）。
-       * `lastMintGained` = 上一场通过第 10 层倍数时掉的那 1 枚 —— 与试炼币同一套 +x 显示。 */
+      /* 铸币用于失败重试；结算时超过 10 枚额外奖励 1 张抽奖卷。 */
       const mintGained = run ? Math.max(0, Math.floor(Number(run.lastMintGained) || 0)) : 0;
       items.push({
         name: '铸币',
@@ -1200,9 +1198,9 @@
              (mintGained > 0 ? '上一场通过第 10 层倍数，获得 ' + mintGained + ' 枚。\n' : '') +
              '· 每 10 层通关固定 +1 枚\n' +
              '· 战斗失败时可花费 1 枚重新挑战\n' +
-             '· 退出本局时剩余的铸币按 1:1 折成抽奖卷（最多折 ' +
-             Math.max(0, Math.floor(Number(TowerData.TICKET_FROM_MINT_CAP) || 0)) + ' 枚）')
-          : '铸币：失败时回滚本场再打一次；退出时 1:1 折成抽奖卷'
+             '· 结算时持有超过 10 枚铸币，额外得 1 张抽奖卷\n' +
+             '· 抽奖卷每 10 层 1 张；累计额度每周 +10 张，未用完不清零')
+          : '铸币：失败时回滚本场；结算时超过 10 枚额外得 1 张抽奖卷'
       });
       return '<div class="tower-currency text-only">' + items.map((it) =>
         '<span class="currency-item"' + (it.tip ? ' data-tip="' + esc(it.tip) + '" title="' + esc(it.tip) + '"' : '') + '><b>' + it.value + '</b>' +
@@ -3130,23 +3128,17 @@
       openShop();
     });
     on(p, 'abandon', () => {
-      /* 【2026-10 用户口径】抽奖卷的账只在这里算：局内右上角不再显示它，
-       * 玩家点「放弃本局」时把这一局的结算摊开（本层应得 + 铸币折现 = 到手）。
-       * 数字来自 Tower.previewSettleTickets()（与真正发奖的 settleRunTickets 同一份口径，
-       * 只算不改状态），所以弹窗承诺多少，点下去就是多少。 */
+      /* 预览与真正发奖共用 `previewSettleTickets`；累计额度只在这里读取，不写存档。 */
       const pv = Tower.previewSettleTickets ? Tower.previewSettleTickets() : null;
       const fmt = (v) => Math.max(0, Math.floor(Number(v) || 0));
       const lines = pv ? [
-        '<li><span>按第 ' + pv.layer + ' 层应得</span><b class="gold-text">' + fmt(pv.layerTickets) + ' 张</b></li>',
-        pv.mint > 0
-          ? '<li><span>铸币折现（' + fmt(pv.mint) + ' 枚 ×1:1' +
-            (pv.mintForfeited > 0 ? ('，上限 ' + pv.mintCap + ' 枚，超出 ' + fmt(pv.mintForfeited) + ' 枚作废') : '') +
-            '）</span><b class="gold-text">+' + fmt(pv.mintConverted) + ' 张</b></li>'
-          : '',
+        '<li><span>本局已通过 ' + fmt(pv.bestLayer) + ' 层（每 10 层 1 张）</span><b class="gold-text">' + fmt(pv.layerTickets) + ' 张</b></li>',
+        pv.bonusTickets > 0 ? '<li><span>铸币超过 10 枚（当前 ' + fmt(pv.mint) + ' 枚）</span><b class="gold-text">+1 张</b></li>' : '',
+        '<li><span>累计额度 ' + fmt(pv.weekTickets) + '/' + fmt(pv.weekCap) + '</span><b>剩余 ' + fmt(pv.weekLeft) + ' 张</b></li>',
         '<li class="total"><span>结算到手</span><b>共 ' + fmt(pv.total) + ' 张抽奖卷</b></li>',
       ].filter(Boolean).join('') : '';
       modal('放弃本局',
-        '<p>放弃后<b>按当前层结算抽奖卷</b>（分数照常入账）：</p>' +
+        '<p>放弃后<b>按本局通过层数结算抽奖卷</b>（分数照常入账）：</p>' +
         (lines ? '<ul class="settle-calc">' + lines + '</ul>' : '')
         , [
         { label: '放弃', cls: 'muted', run: () => {
@@ -3439,7 +3431,8 @@
        { label: '返回', run: () => C().home() }], { small: true });
   }
   /** 选取型 buff（神兵淬炼 / 秘技通神）：立即从已有武器或技能里三选一，选完立刻生效。 */
-  function openPickBuff(pending) {
+  function openPickBuff(pending, returnTo) {
+    const resume = returnTo || openEndless;
     const cands = Tower.pickCandidates(pending.kind);
     const isPerm = pending.kind === 'permBuff';
     const isBrand = pending.kind === 'brandBuff';
@@ -3473,7 +3466,7 @@
        * 玩家点不掉也走不了 = 永久卡死（用户实测）。 */
       Tower.deferPendingPick();
       notice('你还没有任何' + label + '可选，这次强化先替你留着（之后拿到' + label + '会自动弹出）。',
-        [{ label: '知道了', cls: 'gold', run: () => openEndless() }]);
+        [{ label: '知道了', cls: 'gold', run: resume }]);
       return;
     }
     /* 「已经被附魔过」的要在三选一里标出来（用户口径）：
@@ -3499,8 +3492,8 @@
           /* 永久增益 / 烙印 / 限次增益都走 uid（精确到那一条栏位）；技能 / 武器仍用 id。 */
           const byUid = (isPerm || isBrand || isLimited) && c.uid;
           const r = Tower.applyPickBuff(pending.kind, byUid ? c.uid : c.id);
-          if (!r.ok) notice(r.msg || '强化失败。');
-          openEndless();
+          if (!r.ok) { notice(r.msg || '强化失败。', [{ label: '返回选择', cls: 'gold', run: () => openPickBuff(pending, returnTo) }]); return; }
+          resume();
         },
       };
     });
@@ -3901,6 +3894,8 @@
     }
   }
   function openShop(revisit) {
+    const pending = (Tower.endlessInfo().run || {}).pendingPick;
+    if (pending) { openPickBuff(pending, () => openShop(revisit)); return; }
     const shop = Tower.shopState();
     if (!shop) { notice('商店还没开张：每通过 5 层开放一次。'); return; }
     if (shop.mint) { openMintShop(); return; }
@@ -4062,6 +4057,8 @@
        } }], { small: true });
   }
   function openMintShop(flash) {
+    const pending = (Tower.endlessInfo().run || {}).pendingPick;
+    if (pending) { openPickBuff(pending, () => openMintShop(flash)); return; }
     const shop = Tower.shopState();
     if (!shop || !shop.mint) { openEndless(); return; }
     /* 门庭若市（C59）：铸币商店**同样算一次进店**（用户口径），进门就发试炼币。
@@ -4200,10 +4197,10 @@
     if (!info) { openEndless(); return; }
     modal('结算点 · 第 ' + info.layer + ' 层', '<div class="checkpoint-box">' +
       '<div class="checkpoint-option"><b>结算离场</b><span>立刻领取 <b class="gold-text">' + info.ticketsNowTotal + '</b> 张抽奖卷' +
-        '（本层应得 ' + info.ticketsNow +
-        (info.retryToken ? ' + 铸币 ' + info.retryToken + ' 枚 1:1 折现' : '') + '），本局结束（分数入账）</span></div>' +
-      '<div class="checkpoint-option"><b>继续挑战</b><span>撑到第 ' + info.nextCheckpoint + ' 层本层应得升到 <b class="gold-text">' + info.ticketsNext + '</b> 张（试炼币照常折现）；中途失败也按同一口径结算</span></div>' +
-      '<p class="small-label">本局分数 ' + info.score + ' · 试炼币 ' + info.coins + '</p></div>',
+        '（层数奖励 ' + info.layerTickets +
+        (info.mintBonus ? ' + 铸币奖励 ' + info.mintBonus : '') + '），本局结束（分数入账）</span></div>' +
+      '<div class="checkpoint-option"><b>继续挑战</b><span>撑到第 ' + info.nextCheckpoint + ' 层可再增加 1 张；累计额度内实际可领 <b class="gold-text">' + info.ticketsNext + '</b> 张</span></div>' +
+      '<p class="small-label">本局分数 ' + info.score + ' · 试炼币 ' + info.coins + ' · 累计额度 ' + info.weekTickets + '/' + info.weekCap + '（每周 +10，未用完不清零）</p></div>',
       [
         { label: '结算离场', cls: 'gold', run: () => { const r = Tower.settleEndless(); if (r.ok) settleResult(r); else openEndless(); } },
         { label: '继续挑战', run: () => { Tower.continueEndless(); fight('endless'); } },
@@ -4263,12 +4260,13 @@
     const allAchievementPointsKnown = achievements.every(item => earnedAchievementPoints(item) != null);
     const achievementPoints = achievements.reduce((total, item) => total + (earnedAchievementPoints(item) || 0), 0);
     const rewardNote = '层数奖励 ' + summaryNumber(summary.layerTickets) + ' 张' +
-      (summary.bonusTickets > 0 ? ' · 百层胜利额外 ' + summaryNumber(summary.bonusTickets) + ' 张' : '') +
-      (summary.mintConverted > 0 ? ' · 铸币折券 ' + summaryNumber(summary.mintConverted) + ' 张' : '');
+      (summary.bonusTickets > 0 ? ' · 铸币奖励 ' + summaryNumber(summary.bonusTickets) + ' 张' : '') +
+      ' · 累计 ' + summaryNumber(summary.weekTickets) + '/' + summaryNumber(summary.weekCap) + ' 张';
     const notes = [
       settled ? '抽奖卷已放入背包，可用于每日幸运抽奖。' : '继续挑战将保留本局进度；离场时一次领取奖励。',
-      summary.bonusTickets > 0 ? '在整百层胜利后选择离场，额外获得 ' + summaryNumber(summary.bonusTickets) + ' 张抽奖卷；继续挑战则不领取。' : '',
-      summary.mintForfeited > 0 ? '铸币折券上限 ' + summaryNumber(summary.mintTicketCap) + ' 枚，超出 ' + summaryNumber(summary.mintForfeited) + ' 枚不再折券。' : '',
+      '每累计通过 10 层得 1 张；结算时铸币超过 10 枚再额外得 1 张。',
+      '累计额度每周 +10 张，未用完不清零。',
+      summary.capped ? '本局应得 ' + summaryNumber(summary.rawTickets) + ' 张，受累计额度影响实际发放 ' + summaryNumber(summary.tickets) + ' 张。' : '',
       summary.trialCoinsLeft > 0 && settled ? '离场剩余 ' + summaryNumber(summary.trialCoinsLeft) + ' 枚试炼币随本局结束，不折券。' : '',
       summary.freeDraws > 0 ? '保底奖励：另获 ' + summaryNumber(summary.freeDraws) + ' 次免费抽奖。' : '',
       summary.complete === false ? '本局开始于战报记录启用之前，未记录的累计项显示为「—」，增益仅列出可确认的记录。' : '',

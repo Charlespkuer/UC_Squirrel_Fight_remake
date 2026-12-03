@@ -15,7 +15,7 @@
   "rankReady": "3464",
   "fightStat": "3535"
  },
- "count": 2846,
+ "count": 2859,
  "bitmaps": [
   {
    "file": "bitmap/3439_8.png",
@@ -1983,7 +1983,16 @@
    "file": "tags-daoju.json",
    "ids": [
     "2021",
+    "2388",
     "2015",
+    "2412",
+    "2411",
+    "2410",
+    "2409",
+    "2390",
+    "2389",
+    "2387",
+    "2386",
     "2470",
     "2468",
     "2859",
@@ -2034,7 +2043,7 @@
     "3190",
     "3828"
    ],
-   "sha256": "741dd99bd52108c57a59de5018108283ed82530307dc3a98541bfa280b1b422b"
+   "sha256": "332d0168d7accd94e85c4a2193f02145de776f0c86238607f599f8812fc2c8fb"
   },
   {
    "file": "tags-fight-pets.json",
@@ -6221,8 +6230,8 @@
  ],
  "core": {
   "file": "tags-fight-core.json",
-  "tags": 1622,
-  "bytes": 2846031
+  "tags": 1635,
+  "bytes": 2873940
  },
  "chunks": {
   "5630": {
@@ -6598,6 +6607,6 @@
   "6338"
  ],
  "how": "经典模式的局内战斗：先 loadExtra(\"tags-fight-core.json\")，再按本场双方武器 / 技能 / 幻兽动作 加载 tags-fight-<动作元件>.json；mountSymbol(\"7772\") 是整场战斗的那一页，两个格斗者是 7689 的两个实例，动作选择照 Squirrel.as；hero=6532 是 attachMovie 挂上去的，静态闭包走不到所以显式列出。 开打倒计时是血条 HUD 第 8 帧里的原版 3750，不需要现造。",
- "sha256": "53284a3af414bbbb51e208823fd5e06f77c67a55391334c3a6cb25acbf57609e",
- "coreSha256": "d6a30572f357ee883c86cceb7a6004136f1047da5f53cc57c729456869a898a2"
+ "sha256": "29e1eb799bf458ede36bb24331ed231dbaadbc15f9708c163815f30226bd5859",
+ "coreSha256": "468aa6ebe2cab8f4ff90045db44eacb007c805099c45a58c4162552bae484938"
 }

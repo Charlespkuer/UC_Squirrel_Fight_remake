@@ -714,8 +714,8 @@ test('现代界面无贴图的装备当作不存在：橙装沿用紫装图、�
   assert.equal(C.gearIconId({ id: 197, name: '深海头饰', type: 0, quality: 4 }), 0, '深海没有任何紫装图');
   assert.equal(C.gearHasArt({ id: 125 }), true, '只传 id 也能认出橙装有图');
   assert.equal(C.gearHasArt({ id: 177 }), false, '只传 id 也能认出怒战无图');
-  assert.match(C.gearImg({ id: 125, name: '格斗头巾', type: 0, quality: 4 }), /gear-49\.png/, '橙装出图走紫装 PNG');
-  assert.equal(C.gearImg({ id: 177, name: '怒战头盔', type: 0, quality: 4 }), '', '没有图的装备不出图');
+  assert.match(C.gearImg({ id: 125, name: '格斗头巾', type: 0, quality: 4 }), /gear-125-classic\.svg/, '橙装使用本件矢量图');
+  assert.match(C.gearImg({ id: 177, name: '怒战头盔', type: 0, quality: 4 }), /gear-177-classic\.svg/, '装备图标使用本件矢量图');
   /* 现代外观池里不再出现这些装备（当作不存在）；有图的橙装仍在。 */
   const pick = (id) => C.gearIconId({ id: id }) > 0;
   for (const id of [177, 197, 209, 281]) assert.equal(pick(id), false, id + ' 不该有现代贴图');

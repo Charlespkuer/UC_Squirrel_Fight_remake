@@ -1,5 +1,5 @@
 // engine.js — assets + original AnimationStr player. Stage 1170×690, element (tx,ty) is absolute,
-// tag "75" is a placeholder never drawn, labels >1000 are weapon slots. Data source js/gamedict.js;
+// tag "75" is a placeholder never drawn, labels >1000 are weapon slots. Data source js/gamedict.js + js/gamedict-anim.js;
 // never read references/ at runtime.
 (function () {
   'use strict';
@@ -515,6 +515,52 @@
   }
 
   const ANIM_CACHE = Object.create(null);
+  const ANIM_SRC = 'js/gamedict-anim.js';
+  let animPromise = null;
+
+  // 帧表不在启动链里（1.86 MB，只有战斗/无尽塔用），进游戏或进塔前按需加载。
+  function animTable() {
+    return (typeof window !== 'undefined' && window.AnimationStr) || null;
+  }
+  function animLoaded() { return !!animTable(); }
+  function loadAnim() {
+    if (animTable()) return Promise.resolve(true);
+    if (animPromise) return animPromise;
+    if (typeof document === 'undefined' || !document.createElement) {
+      animPromise = Promise.resolve(false);
+      return animPromise;
+    }
+    animPromise = new Promise((resolve) => {
+      const parent = document.head || document.documentElement || document.body;
+      if (!parent || !parent.appendChild) { animPromise = null; resolve(false); return; }
+      const s = document.createElement('script');
+      let src = ANIM_SRC;
+      try {
+        const v = window.__SSDZ_WEB_VERSION__;
+        if (v) src += '?v=' + encodeURIComponent(v);
+      } catch (e) {}
+      s.src = src;
+      s.async = true;
+      s.onload = () => {
+        if (animTable()) for (const k of Object.keys(ANIM_CACHE)) delete ANIM_CACHE[k];
+        resolve(!!animTable());
+      };
+      s.onerror = () => {
+        if (s.parentNode) s.parentNode.removeChild(s);
+        animPromise = null;
+        resolve(false);
+      };
+      parent.appendChild(s);
+    });
+    return animPromise;
+  }
+  // 主页空闲时预热：登录页不下载，进游戏后不抢首屏带宽。
+  function warmAnim() {
+    if (animTable() || animPromise) return;
+    const run = () => { void loadAnim(); };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 4000 });
+    else setTimeout(run, 1500);
+  }
   function parseAnim(str) {
     const frames = [];
     for (const f of String(str).split(':')) {
@@ -539,13 +585,17 @@
   function anim(name) {
     if (name == null) return null;
     if (name in ANIM_CACHE) return ANIM_CACHE[name];
-    const s = HAS_ANIM ? AnimationStr[name] : null;
+    const table = animTable();
+    const s = table ? table[name] : null;
     const v = s ? parseAnim(s) : null;
-    ANIM_CACHE[name] = v;
+    // 没加载时不要缓存 null：帧表到位后同一名字要能立刻解析出来。
+    if (v || table) ANIM_CACHE[name] = v;
+    if (!table) warmAnim();
     return v;
   }
   function hasAnim(name) { return !!anim(name); }
-  function animNames() { return HAS_ANIM ? Object.keys(AnimationStr) : []; }
+  function animNames() { const table = animTable(); return table ? Object.keys(table) : []; }
+
 
   // Modern outfit atlases only cover sets 1-32 + 113: 1-5 white/green, 6-18 blue (2 tiers),
   // 19-31 purple/32 saint (up to 3 tiers), 113 special. Black 33-40 / deep sea / robot cat have no
@@ -907,7 +957,7 @@
     ensureMutantSheets: ensureMutantSheets, mutantSheets: mutantSheets,
     // Modern outfit coverage table: the appearance page filters undrawable gear and the draw layer clamps tiers.
     hasModernOutfit: hasModernOutfit, modernOutfitTier: modernOutfitTier, MODERN_OUTFIT_TIERS: MODERN_OUTFIT_TIERS,
-    anim: anim, hasAnim: hasAnim, animNames: animNames,
+    anim: anim, hasAnim: hasAnim, animNames: animNames, loadAnim: loadAnim, warmAnim: warmAnim, animLoaded: animLoaded,
     drawFrame: drawFrame, drawSprite: drawSprite,
     frameBounds: frameBounds, wearsFor: wearsFor, loadWears: loadWears,
     makePlayer: makePlayer, playAnim: playAnim, updatePlayer: updatePlayer, drawPlayer: drawPlayer, killInst: killInst,

@@ -65,7 +65,7 @@
   function canLearn(kind, id, level) {
     id = Number(id);
     if (kind === 'skill' && id === 13) return false;
-    return level >= 50 || !(kind === 'weapon' ? [16, 17] : [23, 24]).includes(id);
+    return true;
   }
   /** 被动 1~5：1~10 级按原表每级增长；11~15 级按原表“再提高 N”逐真级累加。
    *  1 级的值按原版数值表（用户 2026-10 提供的图像）取：风驰 2、身强 5；
@@ -159,9 +159,9 @@
   /* 每关一个标定系数（攻/敏/速/血同乘）：按 test-stage-balance 的「推荐等级随机玩家、
    * 三连战、每场后回 25% 血」标到约 0.6 通关率；改战斗公式后必须重跑该套件再调。 */
   const STAGE_CAL = Object.freeze([
-    0.92, 0.899, 0.948, 0.882, 0.907, 0.890, 1.005, 1.005, 1.013, 1.071, 1.046, 1.096,
-    0.997, 1.013, 0.940, 0.923, 0.907, 0.989, 1.054, 1.046, 1.079, 1.046, 1.063, 1.087,
-    1.309, 1.260, 1.219, 1.227, 1.202, 1.276, 1.219, 1.186, 1.169, 1.137, 1.194, 1.210,
+    0.830, 0.811, 0.856, 0.796, 0.819, 0.804, 0.825, 0.860, 0.866, 0.915, 0.895, 0.937,
+    0.900, 0.914, 0.848, 0.833, 0.819, 0.893, 1.001, 0.994, 1.025, 0.994, 1.010, 1.033,
+    1.244, 1.197, 1.158, 1.166, 1.142, 1.212, 1.158, 1.127, 1.111, 1.080, 1.134, 1.150,
   ]);
   const stageCal = (stageId) => {
     const v = STAGE_CAL[Number(stageId) - 1];
@@ -200,7 +200,7 @@
     5:  { mode: 'extra', values: [3, 3, 4, 4, 5],     stat: 'weapon',  text: '将再提高N点武器伤害' },
     7:  { mode: 'abs',   values: [20, 40, 60, 80, 100], key: 'guiJia',  text: '有N%几率可多次使用' },
     8:  { mode: 'abs',   values: [8, 16, 28, 40, 56],  key: 'stripGear', text: '有N%几率脱光对方装备，持续4回合' },
-    9:  { mode: 'abs',   values: [2, 5, 9, 14, 20],    key: 'crit4',   text: '在暴击发生时，有N%几率产生4倍伤害' },
+    9:  { mode: 'abs',   values: [2, 5, 9, 14, 20],    key: 'crit4',   text: '在暴击发生时，有N%几率产生3倍伤害' },
     10: { mode: 'abs',   values: [0.5, 1, 2, 3, 5],    key: 'antiCrit', text: '使对手暴击几率减少N%' },
     11: { mode: 'extra', values: [4, 4, 6, 6, 8],      key: 'dodge',   text: '将再提高N%的闪避率' },
     12: { mode: 'abs',   values: [20, 40, 60, 80, 100], key: 'doubleHit', text: '有N%几率可多使用一次' },
@@ -242,6 +242,11 @@
    *   真1 无 / 真2 白 / 真3 浅蓝 / 真4 黄 / 真5 红。
    * 经典战斗用它给型号帧补一层轻量外发光（真2 的型号帧本身没有彩色辉光，
    * 白档只能靠这一层看出来）；现代 canvas 战斗用它给武器贴图加同色阴影。 */
+  const WEAPON_MEDIAN_BASE = Object.freeze([0, 10, 16.5, 22, 28, 34, 40, 46, 52, 58, 64, 76, 90, 106, 124, 144]);
+  function weaponMedianBase(level) {
+    const lv = Math.max(1, Math.min(15, Math.round(Number(level) || 1)));
+    return WEAPON_MEDIAN_BASE[lv];
+  }
   const TRUE_WEAPON_GLOW = Object.freeze(['', '', '#ffffff', '#9fe8ff', '#ffe14a', '#ff5a4f']);
   function trueWeaponGlow(level) {
     return TRUE_WEAPON_GLOW[trueLevel(level)] || '';
@@ -613,7 +618,7 @@
     ['16', '16,敏捷转化丸,11,1,200,100,180,1,1,用1点敏捷增加1点力量或者速度(敏捷占3属性总值25%以下时不能使用)', ','],
     ['17', '17,速度转化丸,12,1,200,100,180,1,1,用1点速度增加1点敏捷或者力量(速度占3属性总值25%以下时不能使用)', ','],
     ['18', '18,生命转化丸,14,1,300,100,180,1,1,用5点生命随机增加1点力量/敏捷/速度(基础生命低于等级*9时不能使用)', ','],
-    ['19', '19,魔法袋,79,1,2000,200,180,1,1,使用后有一定几率获得稀有道具。', ','],
+    ['19', '19,魔法袋,79,1,800,200,180,1,1,使用后有一定几率获得稀有道具。', ','],
     ['20', '20,狂战头盔,201,2,2000,500,400,1,1,敏捷+25，购买后随机生成两个较好的附加属性。', ','],
     ['21', '21,狂战拳甲,202,2,2000,500,400,1,1,力量+25，购买后随机生成两个较好的附加属性。', ','],
     ['22', '22,狂战铠甲,203,2,2000,500,400,1,1,生命+175，购买后随机生成两个较好的附加属性。', ','],
@@ -1321,7 +1326,7 @@
   window.GData = { EXP_TABLE, nextExp, formatBigNumber, WS_LEVELS, ATTRIBUTE_BOOK_LEVELS, wsLimit, canLearn, passiveBonus, initialStats, STAGE_TYPES, stageTypeOf, stageStar, stageEnemyCount, isSuperStage, STAGE_NPC_HP, STAGE_NPC_EXP, STAGE_DIFFICULTY, STAGE_HP_MUL, STAGE_NPC_STAT_FIX, STAGE_REWARD_MULT, STAGE_GOLD_MULT,
     STAGE_USE_LEVEL_MODEL, STAGE_LEVEL_BAND, STAGE_ROLE_STAT, STAGE_ROLE_HP, STAGE_REGULAR_MUL, SUPER_HP_MUL, SUPER_TYPE_SCALE, STAGE_TYPE_SCALE, STAGE_CAL, stageCal, STAGE_PLAYER_CURVE,
     RARE_GEAR_SET_IDS, REGULAR_BLACK_SET_IDS, registerHiddenGear,
-    trueLevel, trueSkillValue, trueSkillStep, trueSkillRow, TRUE_SKILL_TABLE, TRUE_SKILL_5, TRUE_SKILL_MAX, TRUE_WEAPON_BONUS, trueWeaponBonus, TRUE_WEAPON_GLOW, trueWeaponGlow,
+    trueLevel, trueSkillValue, trueSkillStep, trueSkillRow, TRUE_SKILL_TABLE, TRUE_SKILL_5, TRUE_SKILL_MAX, TRUE_WEAPON_BONUS, trueWeaponBonus, TRUE_WEAPON_GLOW, trueWeaponGlow, weaponMedianBase,
     stageTargetLevel, stagePlayerStat, stagePlayerHp, stageTypeScale, CHALLENGE_DAILY_STAT_STEP, challengeDailyMul, challengeDailyScale, stageFoe, STAGE_FRAGMENT, STAGE_FRAGMENT_MUL, stageFragmentChance, stageChallengeFragmentChance, stageFragmentCount, BLUE_SHARD_DROP_MUL, stageNpcHp, stageNpcExp, stageNpcStats, AI_NAMES, NEW_PLAYER, ARENA_TITLES, GEAR_BASE, GEAR_BASE_ATTR, BLACK_GEAR_SETS, BLACK_SHARD_SET, BLACK_CARD_ID, BLACK_BOX_ID, registerBlackGear, applyPropRemarkFixes, CONVERT_SHARD_ID, CONVERT_SHARD_NAME, CONVERT_SHARD_COST, CONVERT_FRUIT_ID, CONVERT_PILLS, registerLadderShard, EXTRA_RANK_GOODS, registerRankGoods, LEVEL_GIFT_SMALL, LEVEL_GIFT_BIG, LEVEL_GIFT_RARE, levelGift, GIFT_PACK_BOOST, giftPackPrize,
     PETS, PET_SKILLS, PET_SKILL_RULES, petSkillValue, petSkillTrigger, petSkillInfo, PET_GRADE_EXP, PET_GRADE_COST,
     SET_BONUS, SET_BONUS_TIER_MUL, SET_BONUS_GLOBAL_MUL, SET_BONUS_HP_MUL, SET_BONUS_FAMILY_FLOOR,

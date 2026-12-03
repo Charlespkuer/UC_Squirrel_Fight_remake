@@ -1,10 +1,13 @@
 package com.ssdz.classic
 
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.PixelCopy
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -69,6 +72,79 @@ class MainActivity : TauriActivity() {
   private var forceSoftwareRender = false
 
   @Volatile private var softwareRender = false
+
+  private var probeEnabled = false
+  private var probeStarted = 0L
+  private var greenStrikes = 0
+  private var lastSurfaceRepair = 0L
+  private var probeBitmap: Bitmap? = null
+  private var probePixels: IntArray? = null
+  private val probeSize = 96
+  private val screenProbe = object : Runnable {
+    override fun run() {
+      if (!probeEnabled) return
+      try { probeScreen() } catch (_: Exception) { greenStrikes = 0 }
+      val elapsed = android.os.SystemClock.uptimeMillis() - probeStarted
+      if (probeEnabled) ui.postDelayed(this, if (elapsed < 60_000L) 3_000L else if (elapsed < 300_000L) 15_000L else 30_000L)
+    }
+  }
+
+  private fun startScreenProbe() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    probeEnabled = true
+    probeStarted = android.os.SystemClock.uptimeMillis()
+    greenStrikes = 0
+    ui.removeCallbacks(screenProbe)
+    ui.postDelayed(screenProbe, 3000L)
+  }
+
+  private fun stopScreenProbe() {
+    probeEnabled = false
+    greenStrikes = 0
+    ui.removeCallbacks(screenProbe)
+  }
+
+  private fun probeScreen() {
+    if (softwareRender || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val view = gameWebView ?: return
+    if (!view.isShown || view.width < probeSize || view.height < probeSize) return
+    val location = IntArray(2)
+    view.getLocationInWindow(location)
+    val left = (location[0] + (view.width - probeSize) / 2).coerceAtLeast(0)
+    val top = (location[1] + (view.height - probeSize) / 2).coerceAtLeast(0)
+    val bitmap = probeBitmap ?: Bitmap.createBitmap(probeSize, probeSize, Bitmap.Config.ARGB_8888).also { probeBitmap = it }
+    val pixels = probePixels ?: IntArray(probeSize * probeSize).also { probePixels = it }
+    PixelCopy.request(window, Rect(left, top, left + probeSize, top + probeSize), bitmap, { result ->
+      if (result != PixelCopy.SUCCESS || !probeEnabled || softwareRender) { greenStrikes = 0; return@request }
+      try {
+        bitmap.getPixels(pixels, 0, probeSize, 0, 0, probeSize, probeSize)
+        var green = 0
+        var total = 0
+        for (y in 0 until probeSize step 3) for (x in 0 until probeSize step 3) {
+          val color = pixels[y * probeSize + x]
+          val r = (color shr 16) and 255
+          val g = (color shr 8) and 255
+          val b = color and 255
+          if (r < 40 && g > 130 && b < 212 && g - r > 90 && g - b > 25) green++
+          total++
+        }
+        if (total == 0 || green * 100 < total * 92) { greenStrikes = 0; return@request }
+        greenStrikes++
+        if (greenStrikes < 2) return@request
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastSurfaceRepair > 12_000L) {
+          lastSurfaceRepair = now
+          view.invalidate()
+          view.requestLayout()
+          view.evaluateJavascript("window.__ssdzRepairSurface && window.__ssdzRepairSurface()", null)
+        } else {
+          greenStrikes = 0
+          applySoftwareRender(view, true)
+          view.evaluateJavascript("window.__ssdzRenderCompatAuto && window.__ssdzRenderCompatAuto()", null)
+        }
+      } catch (_: Exception) { greenStrikes = 0 }
+    }, ui)
+  }
 
   /** 只在 Android 16 + 现场确认过绿屏的**整机**上自动启用（K90 Pro Max / MagicPad3 Pro）。
    *
@@ -204,6 +280,7 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     lifecycleSeq++
+    stopScreenProbe()
     /* 安卓按 Home / 切后台 / 被系统回收前先让前端停音乐并 flush 一次；
      * 前端的 pagehide 在部分 WebView 上不触发，不能只靠 400ms 防抖。 */
     notifyPageBackground()
@@ -213,6 +290,7 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    startScreenProbe()
     lifecycleSeq++
     ui.removeCallbacks(relayoutRunnable)
     thawWebView()
@@ -241,6 +319,7 @@ class MainActivity : TauriActivity() {
 
   override fun onDestroy() {
     lifecycleSeq++
+    stopScreenProbe()
     ui.removeCallbacksAndMessages(null)
     /* 保证同进程内重建 Activity 时不把全局计时器留在暂停状态。 */
     try { gameWebView?.resumeTimers() } catch (_: Exception) {}
@@ -274,6 +353,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     gameWebView = webView
+    startScreenProbe()
     /* WebView 可能晚于 onResume 创建，不能只依赖 Activity 的恢复回调。 */
     webView.resumeTimers()
     frozen = false

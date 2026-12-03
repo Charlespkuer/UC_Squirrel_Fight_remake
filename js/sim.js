@@ -27,10 +27,12 @@
     npcSkillChance: 30,
     /* 绝对防御(16)/龟甲术(7) 是受击自动触发、不进出手池的被动：概率表按原版成长取。
      * 投掷类攻击完全不触发绝对防御（见 jueDuiDecide / dmgReduce）。 */
-    jueDuiFirstBase: 20, jueDuiFirstStep: 0.5, jueDuiRepeat: 0.5,
-    jueDuiTrueFirst: 24.5, jueDuiTrueSecond: 5, jueDuiTrueSecondStep: 5, jueDuiTrueSecondMax: 24, jueDuiTrueRepeat: 0.5,
-    shellFirstBase: 20, shellFirstStep: 0.5, shellRepeat: 1,
+    jueDuiFirstBase: 20, jueDuiFirstStep: 0.5,
+    jueDuiTrueFirst: 24.5, jueDuiTrueSecond: 5, jueDuiTrueSecondStep: 5, jueDuiTrueSecondMax: 24,
+    shellFirstBase: 20, shellFirstStep: 0.5,
     shellTrueFirst: 24.5,
+    shellMaxUses: 6,
+    shellTailDecay: 0.30,
     xhSpeedShare: 0.35,
     skillCooldown: 2,
     // 熔核·炽壳：每过一回合叠一层减伤（+10%/层），第 8 回合起封顶 70%；层数上限 7。
@@ -41,11 +43,14 @@
     maxConsecutiveActions: 5,
     // 闪避率掷骰与面板显示共用这个上限（藏品可叠出更高展示值）。
     dodgeCap: 55,
+    agiDrFloor: 1, agiDrCapAt: 250, agiDrCap: 0.30,
+    speedExp: 0.36,
     // 暴击率上限；溢出的百分点按 1:1 加进暴击伤害（隐藏结算口径，不写进卡面）。
     critCap: 70,
   });
   // sim 只实现这 7 个主动技：出招池只从这张表挑，数据里抄错的 id 会被跳过、不会空过一回合。
   const ACTIVE_SKILLS = [8, 12, 14, 15, 17, 18, 23];
+  const LUCKY_MULTIPLIERS = Object.freeze([1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 6]);
   // 幻兽：原版 petsInfo/petsSkills 只负责播服务端下发的片段，触发与数值在服务端（MainMovie.as:19146）。
   // 这里按 GData.PETS / PET_SKILL_RULES 重建：行动时 1/6/7/8/9/10/11，装死后 2/4，
   // 常驻被动 3（低血增伤）/5（闪避回血）；maxTimes=1 即一场一次。
@@ -150,8 +155,7 @@
     /* mods.deathSaves 必须拷一份：sim 会 shift() 掉条目，共享引用等于吃掉调用方数据
      * （同一敌人第二次模拟一条命不剩、玩家与魔王的复活也互相消耗）。只深拷这一处。 */
     const mods = f.mods && typeof f.mods === 'object' ? cloneModsForBattle(f.mods) : null;
-    /* 幻兽：面板加成已由 State.applyPetBonuses 落到力/敏/速/血上，这里只接技能；
-     * 3/5 是常驻被动，先折成只读数值，其余技能由主循环按回合触发。 */
+
     const pets = normalizePetTeam(f.pets);
     let petRagePct = 0, petDodgeHeal = 0;
     for (const p of pets) {
@@ -608,19 +612,18 @@
     const n = Math.max(0, Math.min(coreMaxStacks(), Math.floor(Number(count) || 0)));
     return Math.round(Math.min(cap, n * per) * 100) / 100;
   }
-  /* 绝对防御触发概率按原表：1~10 级首次 20+0.5×(级−1)、之后 0.5；
-   * 11~15 级首次 24.5，第二次 5/10/15/20/24，第三次起 0.5。 */
+  // 普通绝对防御最多触发一次，真化最多两次。
   function jueDuiChanceOf(def, count) {
     const n = Math.max(0, Math.floor(Number(count) || 0));
     const lv = Math.max(1, Math.floor(Number(def && def.skills && def.skills[16]) || 1));
+    if (n >= (lv > 10 ? 2 : 1)) return 0;
     let base;
     if (lv <= 10) {
-      base = n === 0 ? RULES.jueDuiFirstBase + RULES.jueDuiFirstStep * (lv - 1) : RULES.jueDuiRepeat;
+      base = RULES.jueDuiFirstBase + RULES.jueDuiFirstStep * (lv - 1);
     } else {
       const t = Math.max(1, Math.min(5, lv - 10));
       base = n === 0 ? RULES.jueDuiTrueFirst
-        : n === 1 ? Math.min(RULES.jueDuiTrueSecondMax, RULES.jueDuiTrueSecond + RULES.jueDuiTrueSecondStep * (t - 1))
-          : RULES.jueDuiTrueRepeat;
+        : Math.min(RULES.jueDuiTrueSecondMax, RULES.jueDuiTrueSecond + RULES.jueDuiTrueSecondStep * (t - 1));
     }
     const boost = passiveSkillBoost(def, 16);
     const out = base * (1 + boost);
@@ -628,13 +631,14 @@
     // C33 封顶只压「加成带来的溢出」，不能把本来更高的基础值压回去。
     return Math.max(base, Math.min(out, n === 0 ? BOOSTED_FIRST_CAP : BOOSTED_AGAIN_CAP));
   }
-  /** 龟甲术触发概率：1~10 级首次 20+0.5/级、之后 1；真化后按原表 20/40/60/80/100 判多次使用。 */
+  // 普通龟甲术最多触发一次，真化后续触走独立衰减链。
   function shellChanceOf(def, count) {
     const n = Math.max(0, Math.floor(Number(count) || 0));
     const lv = Math.max(1, Math.floor(Number(def && def.skills && def.skills[7]) || 1));
+    if (n >= 2 || (lv <= 10 && n >= 1)) return 0;
     let base;
     if (lv <= 10) {
-      base = n === 0 ? RULES.shellFirstBase + RULES.shellFirstStep * (lv - 1) : RULES.shellRepeat;
+      base = RULES.shellFirstBase + RULES.shellFirstStep * (lv - 1);
     } else {
       base = n === 0 ? RULES.shellTrueFirst : trueVal(7, lv);
     }
@@ -648,9 +652,22 @@
     if (!def || !def.skills || !def.skills[7]) return null;
     if (Number(def.silence) > 0) return null;
     const n = Math.max(0, Math.floor(Number(def.shellCount) || 0));
+    const lv = Number(def.skills[7]);
+    if (n >= RULES.shellMaxUses || (lv <= 10 && n >= 1)) return 'miss';
+    if (n >= 2) {
+      if (!(def.shellTail > 0)) return 'miss';
+      if (!chance(def.shellTail * 100)) { def.shellTail = 0; return 'miss'; }
+      def.shellCount = n + 1;
+      def.shellTail = RULES.shellTailDecay;
+      return 'block';
+    }
     if (!(def.shellCharges > 0) && !chance(shellChanceOf(def, n))) return 'miss';
     if (def.shellCharges > 0) def.shellCharges--;
-    else def.shellCount = n + 1;
+    def.shellCount = n + 1;
+    if (n === 1) {
+      const base = trueVal(7, lv) * RULES.shellTailDecay;
+      def.shellTail = Math.max(base, Math.min(base * (1 + passiveSkillBoost(def, 7)), BOOSTED_AGAIN_CAP)) / 100;
+    }
     return 'block';
   }
   /* 绝对防御一次出手只判一次：多段攻击（西瓜刀/螳螂双击/镰刀舞）整段挡或整段不挡，
@@ -696,6 +713,9 @@
       const pct = clamp((5 + (Math.min(skill(def, 10), 10) - 1)) * (1 + effect(def, 34) / 100), 0, 80);
       out.dmg = Math.round(out.dmg * (100 - pct) / 100);
     }
+    const agility = def.baseStats && def.debuffs ? effAgility(def) : Math.max(0, Number(def.agility) || 0);
+    const agilityReduction = clamp((agility - RULES.agiDrFloor) / (RULES.agiDrCapAt - RULES.agiDrFloor), 0, 1) * RULES.agiDrCap;
+    if (agilityReduction > 0) out.dmg = Math.round(out.dmg * (1 - agilityReduction));
     if (def.mods && def.mods.takenMul) out.dmg = Math.round(out.dmg * (1 + Number(def.mods.takenMul)));
     const setTaken = setFx(def, 'takenMul');
     if (setTaken) out.dmg = Math.round(out.dmg * (1 + setTaken));
@@ -835,8 +855,8 @@
           rawDmg = Math.round(rawDmg * (2 + effect(att, 45) / 100 + effect(att, 4) / 100 + critDmgBonus(att)));
         } else if (chance(cc)) {
           const quad = trueVal(9, att.skills[9]);
-          const mul = (quad > 0 && chance(quad)) ? 4 : 2;
-          if (mul === 4) r.crit4 = true;
+          const mul = (quad > 0 && chance(quad)) ? 3 : 2;
+          if (mul === 3) r.crit4 = true;
           rawDmg = Math.round(rawDmg * (mul + effect(att, 45) / 100 + effect(att, 4) / 100 + critDmgBonus(att)));
           r.crit = true;
         }
@@ -1233,10 +1253,7 @@
         att.buffFlat.power += att.power;                 // 血性狂暴：攻击力翻倍
         att.pendingNote = (att.pendingNote ? att.pendingNote + '·' : '') + '血性狂暴';
       }
-      if (att.mech.includes('freeze') && (att.npcActs || 0) % 3 === 0) {
-        def.stun = Math.max(def.stun, 1);                // 寒冰禁锢：每第 3 次行动冻结玩家
-        att.pendingNote = (att.pendingNote ? att.pendingNote + '·' : '') + '寒冰禁锢';
-      }
+      if (att.mech.includes('freeze') && (att.npcActs || 0) % 3 === 0) att.freezePending = true;
       // 题面文本写「第 N 回合」，这里统一按 att.npcActs（出手次数）。
       const acts = att.npcActs || 0;
       // 熔核：每过一回合叠一层减伤；第 7 次行动起力/敏/速 +50%（熔核成型）。
@@ -1512,8 +1529,9 @@
           r.noteText = (r.noteText ? r.noteText + '·' : '') + '不消耗回合';
           r.noteSide = att.side;
         };
-        let raw = R(w.lo, w.hi);
-        raw = Math.round(raw * (1 + effPower(att) / 120));
+        const power = effPower(att);
+        const median = GData.weaponMedianBase(w.level);
+        let raw = Math.round(R(w.lo, w.hi) * (1 + power / 240) + power * median / 240);
         // 武器好手是额外固定伤害，不随被菜刀削弱的力量一起下降。
         if (skill(att, 5)) raw += (GData.passiveBonus(5, skill(att, 5)) * heroBaseMul(att, skill(att, 5))) * (1 + effect(att, 31) / 100);
         /* 武器专属词条：1~15 号按 id+11 取 12~26；16 沉默之斧 = 42、17 双刃剑 = 43。 */
@@ -1548,13 +1566,15 @@
         cc = clamp(cc, 0, RULES.critCap);
         if (att.petNextCrit) {
           att.petNextCrit = false;
-          let mult = 2 + (Math.random() < 0.5 ? 0 : 1) + effect(att, 45) / 100 + effect(att, w.type === '投掷' ? 3 : 2) / 100 + critDmgBonus(att);
+          Math.random();
+          let mult = 2 + effect(att, 45) / 100 + effect(att, w.type === '投掷' ? 3 : 2) / 100 + critDmgBonus(att);
           raw = Math.round(raw * mult); r.crit = true; r.petCrit = true;
         } else if (chance(cc)) {
           /* 原版暴击：2~3 倍；真·暴击再按 2/5/9/14/20% 判一次 4 倍。 */
-          let mult = 2 + (Math.random() < 0.5 ? 0 : 1) + effect(att, 45) / 100 + effect(att, w.type === '投掷' ? 3 : 2) / 100 + critDmgBonus(att);
+          Math.random();
+          let mult = 2 + effect(att, 45) / 100 + effect(att, w.type === '投掷' ? 3 : 2) / 100 + critDmgBonus(att);
           const quad = trueVal(9, att.skills[9]);
-          if (quad > 0 && chance(quad)) { mult = 4 + effect(att, 45) / 100 + effect(att, w.type === '投掷' ? 3 : 2) / 100 + critDmgBonus(att); r.crit4 = true; }
+          if (quad > 0 && chance(quad)) { mult = 3 + effect(att, 45) / 100 + effect(att, w.type === '投掷' ? 3 : 2) / 100 + critDmgBonus(att); r.crit4 = true; }
           raw = Math.round(raw * mult); r.crit = true;
         }
         // 连击/三扔：连击 = 这一拍打完后不消耗回合、再用同一把武器完整打一次；
@@ -1604,13 +1624,18 @@
           ? clamp(Number(effect(def, 44)) || 0, 0, 100) / 100 : 0;
         const dropMul = 1 - shellAntiDrop;
         if (shellAntiDrop > 0) r.debuffCut = Math.round(shellAntiDrop * 100);
+        let clubFirstTick = 0;
         if (def.hp > 0 && !r.fakeDie) {
           /* debuffStat 给战斗动画用（debuffText 是中文）：经典战斗靠它飘原版状态图标，
          * 中文串匹配太脆，所以显式带出降的是哪一项。 */
           if (w.id === 5) { def.debuffs.agility = Math.max(def.debuffs.agility, weaponEffect(w, 10, 2) * dropMul); r.debuffText = '敏捷降低！'; r.debuffStat = 'agility'; }
           if (w.id === 6) { def.debuffs.speed = Math.max(def.debuffs.speed, weaponEffect(w, 10, 2) * dropMul); r.debuffText = '速度降低！'; r.debuffStat = 'speed'; }
           if (w.id === 8) { def.debuffs.power = Math.max(def.debuffs.power, weaponEffect(w, 10, 1) * dropMul); r.debuffText = '力量降低！'; r.debuffStat = 'power'; }
-          if (w.id === 12 && chance(35)) { def.dot = { dmg: weaponEffect(w, 4, 3, 6) + trueW(w, 'dot'), rounds: petDotRounds(def, 4) }; r.dotApplied = true; }
+          if (w.id === 12 && !r.dodge && !r.firstDodge && !r.firstHitZero && chance(35)) {
+            clubFirstTick = weaponEffect(w, 4, 3) + trueW(w, 'dot');
+            def.dot = { dmg: clubFirstTick, rounds: petDotRounds(def, 4) };
+            r.dotApplied = true;
+          }
           if (w.id === 13 && chance(weaponEffect(w, 10, 3, 3) + trueW(w, 'stun'))) { def.stun = Math.max(def.stun, 1); r.stunApplied = true; }
           if (w.id === 16 && chance(weaponEffect(w, 10, 4, 4) + trueW(w, 'silence'))) { def.silence = Math.max(def.silence, petDotRounds(def, 4)); r.silenceApplied = true; }
         }
@@ -1624,7 +1649,28 @@
         }
         if (w.id === 17 && att.hp > 0) { const self = Math.round(att.hp * 0.1); att.hp -= self; r.selfBurn = self; tryDeathSave(att, r); }
         // 反击（只有大榔头 2 的说明写“不会被反击”；死神镰刀 15 只是必中，仍可被反击）
-        maybeCounter(att, def, r, (w.type === '近战' && w.id !== 2) ? 'melee' : 'ranged');
+        const hpBeforeClubTick = def.hp;
+        if (clubFirstTick > 0 && !def.practice && def.hp - clubFirstTick <= 0 && def.skills[6] && def.silence <= 0 && !def.usedFakeDie) {
+          def.usedFakeDie = true;
+          def.hp = 1;
+          def.stun = 0;
+          r.fakeDie = true;
+          r.fakeDieSide = def.side;
+          queueFakeDiePets(def);
+          queueImmediate({ actor: def, reason: 'fakeDie', deferredDot: def.dot });
+          clubFirstTick = Math.max(0, hpBeforeClubTick - 1);
+        } else {
+          maybeCounter(att, def, r, (w.type === '近战' && w.id !== 2) ? 'melee' : 'ranged');
+          if (clubFirstTick > 0 && def.hp > 0) {
+            def.hp -= clubFirstTick;
+            tryDeathSave(def, r);
+          } else clubFirstTick = 0;
+        }
+        if (clubFirstTick > 0) {
+          r.dmg += clubFirstTick;
+          r.clubFirstTick = clubFirstTick;
+          r.clubHpBeforeTick = hpBeforeClubTick;
+        }
         grantFreeTurn();
         pushRound(r);
         att.weaponBoostImmune = false;
@@ -1683,13 +1729,13 @@
           }
           case 12: { // 野球拳（真级：有几率再打一次）
             /* 原表「10 级每级伤害提高 N%」：倍率只到 10 级，真化只加「再打一次」几率。 */
-            const raw = Math.round((effPower(att) + effSpeed(att)) * (1.2 + 0.15 * (Math.min(lv, 10) - 1)));
+            const raw = Math.round((effPower(att) + effSpeed(att) * 0.5) * (1.2 + 0.15 * (Math.min(lv, 10) - 1)));
             // 真阶只加「多使用一次」的几率，不加伤害；第二下是再一次野球拳（forcedSkill 那一拍不再掷）。
             const doublePct = forcedSkill ? 0 : trueVal(12, lv);
             // 命中判定必须先于真化判定：第一下被闪避也要补第二下。
             const dodged = chance(dodgeChance(att, def) * 0.7);
             if (dodged) { att.mustHitNext = false; markDodge(r, def); }
-            else applyDamage(att, def, raw, r, {});
+            else applyDamage(att, def, forcedSkill ? Math.round(raw * 0.6) : raw, r, {});
             if (doublePct > 0 && att.hp > 0 && (dodged || def.hp > 0) && chance(doublePct)) {
               r.actAgain = true; r.doubleHit = true; r.repeatSkill = 12;
             }
@@ -1735,7 +1781,7 @@
             break;
           }
           case 23: { // 幸运一击
-            const mult = R(1, 6);
+            const mult = LUCKY_MULTIPLIERS[R(0, 11)];
             const raw = (15 + 8 * (Math.min(lv, 10) - 1) + trueVal(23, lv) + Math.max(0, Number(effect(att, 48)) || 0)) * mult;
             r.multiple = mult;
             /* 原版协议第 15 字段 `boomCount` = 这一拍分裂成几个球（`MainMovie.as:17983`
@@ -1862,7 +1908,7 @@
       const followup = pendingImmediate.shift() || null;
       let actor = followup && followup.actor;
       // 装死只给先手、不给行动点：这一手消耗 100 行动条，避免免费行动后再接一次正常行动。
-      if (followup && followup.reason === 'fakeDie') actor.ap = Math.max(0, Number(actor.ap || 0) - 100);
+      if (followup && followup.reason === 'fakeDie') actor.ap -= 100;
       if (!actor) {
         // 木桩不还手：直接让非木桩一方出手，固定回合数就是玩家出手次数。
         if (practice) {
@@ -1870,8 +1916,10 @@
         } else {
           // 先结清已满的行动条，避免高速度玩家无限抢占对方行动。
           if (A.ap < 100 && B.ap < 100) {
-            const elapsed = Math.min((100 - A.ap) / effSpeed(A), (100 - B.ap) / effSpeed(B));
-            A.ap += elapsed * effSpeed(A); B.ap += elapsed * effSpeed(B);
+            const rateA = 100 * Math.pow(effSpeed(A) / 100, RULES.speedExp);
+            const rateB = 100 * Math.pow(effSpeed(B) / 100, RULES.speedExp);
+            const elapsed = Math.min((100 - A.ap) / rateA, (100 - B.ap) / rateB);
+            A.ap += elapsed * rateA; B.ap += elapsed * rateB;
           }
           let pick = A.ap >= B.ap ? A : B;
           /* 连续第 5 次后把时间推进到「另一方满 100」并确保它出手；先手方压在 99，
@@ -1880,9 +1928,11 @@
             const other = pick === A ? B : A;
             const gap = Math.max(0, 100 - other.ap);
             if (gap > 0) {
-              const elapsed = gap / effSpeed(other);
-              other.ap += elapsed * effSpeed(other);
-              pick.ap += elapsed * effSpeed(pick);
+              const otherRate = 100 * Math.pow(effSpeed(other) / 100, RULES.speedExp);
+              const pickRate = 100 * Math.pow(effSpeed(pick) / 100, RULES.speedExp);
+              const elapsed = gap / otherRate;
+              other.ap += elapsed * otherRate;
+              pick.ap += elapsed * pickRate;
             }
             other.ap = Math.max(other.ap, 100);
             if (pick.ap >= 100) pick.ap = 99;
@@ -1951,7 +2001,7 @@
         if (B.hp <= 0 || A.hp <= 0) break;
       }
       // 持续伤害按中招者的出手计数（含小宇宙追加行动），共 4 次。
-      if (actor.dot) {
+      if (actor.dot && !(followup && followup.deferredDot === actor.dot)) {
         const dotDmg = actor.dot.pct ? Math.max(1, Math.round(actor.hp * actor.dot.pct)) : actor.dot.dmg;
         actor.hp -= dotDmg;
         const dotRound = { attacker: actor.side, action: 'dot', dmg: dotDmg, selfDot: true };
@@ -1961,8 +2011,8 @@
         if (actor.dot.rounds <= 0) actor.dot = null;
         if (actor.hp <= 0) break;
       }
-      if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); if (!followup) tickRestrictions(actor); continue; }
-      if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); if (!followup) tickRestrictions(actor); continue; }
+      if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); tickRestrictions(actor); continue; }
+      if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); tickRestrictions(actor); continue; }
 
       // 幻兽协战：每回合最多一只、不占行动次数，之后照常走本回合出手。
       if (petAssist(actor, def, pushRound)) {
@@ -1973,6 +2023,7 @@
         }
       }
 
+      const actionStart = rounds.length;
       if (actor.npcType) { npcAction(actor, def); npcMechAfter(actor, def); }
       else {
         // 题面对手是玩家式 AI（无 npcType）：出手前先数 npcActs 再挂机制（玩家 mech 为空）。
@@ -1988,7 +2039,19 @@
           }
         }
       }
-      if (!followup) tickRestrictions(actor);
+      if (actor.freezePending) {
+        actor.freezePending = false;
+        const hits = rounds.slice(actionStart).filter((r) => r && r.attacker === actor.side &&
+          (r.action === 'weapon' || r.action === 'skill' || r.action === 'common') &&
+          r.noDmg !== true && !r.dodge && !r.firstDodge && !r.firstHitZero);
+        if (actor.hp > 0 && def.hp > 0 && hits.length) {
+          def.stun = Math.max(def.stun, 1);
+          const hit = hits[hits.length - 1];
+          hit.stunApplied = true;
+          hit.noteText = (hit.noteText ? hit.noteText + '·' : '') + '寒冰禁锢';
+        }
+      }
+      tickRestrictions(actor);
       // 无敌兜底：吸血/自伤/反伤等旁路也不会把玩家打死。
       if (A.hp <= 0 && godSave(A)) A.hp = 1;
       if (B.hp <= 0 && godSave(B)) B.hp = 1;

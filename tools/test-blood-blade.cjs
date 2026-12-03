@@ -427,6 +427,14 @@ test('渴血之剑可以献祭 10 级以上武技：移除 + 本局永久拉黑 
   runOf(c).hero.weapons = [];
   runOf(c).hero.skills = ['9:12'];
   assert.equal(H.forgetSkill(runOf(c).hero, 9).ok, false, '至少要留一件武器或武技');
+  runOf(c).hero.weapons = ['1:12'];
+  runOf(c).hero.skills = ['9:5'];
+  runOf(c).bladeSacrificePending = true;
+  assert.ok(c.Tower.bladeSacrificeCandidates().skills.some((it) => it.ref === 'w:1'), '10 级武器应进入祭品列表');
+  assert.equal(c.Tower.sacrificeBlade('w:1').ok, true, '武器可以被献祭');
+  assert.equal(H.learn(runOf(c).hero, { learnRef: 'w:1' }).ok, false, '献祭的武器不能再领悟');
+  c.State.save(); c.State.load();
+  assert.equal(H.learn(runOf(c).hero, { learnRef: 'w:1' }).ok, false, '武器禁学状态应当保存');
 });
 
 (function main() {

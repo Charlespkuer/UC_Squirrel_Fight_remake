@@ -505,6 +505,8 @@
     return list;
   }
   function openHatch() {
+    const full = State.petCapacityError();
+    if (full) return toast(full);
     return openPage('beast-hatch');
   }
   function openPetDetail(pet) {
@@ -612,38 +614,73 @@
       }
     });
   }
-  function wireBeastChoose(view, page, container) {
+  function wireBeastChoose(view, page, container, quiet) {
     preparePetPage(view, 'title1 title2 c1 c2 c3 c4 c5 c6 text1 text2 text3 text4 text5 text6 left right page button1');
     const picker = petChooser;
     if (!picker) { wireClickable(clipOf(view, 'button1'), backBeast); return; }
     const pages = Math.max(1, Math.ceil(picker.list.length / 6));
     picker.page = Math.max(1, Math.min(pages, picker.page));
     setTextByName(view, 'title1', picker.title);
-    // title2 与第二排名称共用底部空间；有列表时保持原版空串，不叠放说明。
     setTextByName(view, 'title2', picker.list.length ? '' : '没有可选择的召唤兽');
     if (picker.hint) view.g.setAttribute('aria-description', picker.hint);
     setTextByName(view, 'page', picker.page + '/' + pages);
     for (let i = 1; i <= 6; i++) {
       const pet = picker.list[(picker.page - 1) * 6 + i - 1];
+      const cell = clipOf(view, 'c' + i);
       setTextByName(view, 'text' + i, pet ? pet.name : '');
-      if (pet) paintPetCell(view, 'c' + i, pet, container, () => picker.choose(pet));
+      if (pet) { setVisible(cell, true); paintPetCell(view, 'c' + i, pet, container, () => picker.choose(pet)); }
       else setVisible(clipOf(view, 'c' + i), false);
     }
     const left = clipOf(view, 'left'), right = clipOf(view, 'right');
-    wireClickable(left, () => { if (picker.page > 1) { picker.page--; openPage('beast-choose'); } }, { hover: 1 });
-    wireClickable(right, () => { if (picker.page < pages) { picker.page++; openPage('beast-choose'); } }, { hover: 1 });
+    wireClickable(left, () => { if (picker.page > 1) { picker.page--; repaintChooser(); } }, { hover: 1 });
+    wireClickable(right, () => { if (picker.page < pages) { picker.page++; repaintChooser(); } }, { hover: 1 });
     setVisible(left, picker.page > 1);
     setVisible(right, picker.page < pages);
-    wireClickable(clipOf(view, 'button1'), picker.back || backBeast);
+    if (!quiet) wireClickable(clipOf(view, 'button1'), picker.back || backBeast);
   }
-  function wireBeast(view, page, container) {
+  // 翻页只换 6 个格子：4381 整页（208 个放置）与 6 颗 4280 全部重挂太贵，旧页面原地重画即可。
+  function repaintChooser() {
+    if (!current || current.key !== 'beast-choose' || !petChooser) return false;
+    clearPetArt(current.container);
+    try { wireBeastChoose(current.view, current.page, current.container, true); }
+    catch (e) { if (window.__errs) window.__errs.push('village beast-choose: ' + (e && e.message)); return false; }
+    return true;
+  }
+
+  function alignBeastHint(view, container) {
+    const text = clipOf(view, 'text12');
+
+    const textNode = text && (text.g || text.node) ? (text.g || text.node) : (text && text.__textBox ? text : null);
+    const top = clipOf(view, 'c1');
+    const bottom = clipOf(view, 'c4');
+    if (!textNode || !textNode.__textBox || !top || !top.g || !bottom || !bottom.g) return;
+    const tr = top.g.getBoundingClientRect();
+    const br = bottom.g.getBoundingClientRect();
+    const hr = textNode.getBoundingClientRect();
+    const gapTop = tr.bottom;
+    const gapBottom = br.top;
+    if (!(gapBottom > gapTop + 1)) return;
+    const want = (gapTop + gapBottom) / 2 - (hr.top + hr.height / 2);
+
+    const ctm = textNode.getScreenCTM ? textNode.getScreenCTM() : null;
+    const scale = ctm ? Math.hypot(ctm.c, ctm.d) : 1;
+    const dy = want / (scale || 1);
+    if (!Number.isFinite(dy) || Math.abs(dy) < 0.5) return;
+    // 文本字段的裁剪只有横向、纵向是放开的（`render.js` 的 clip rect 固定 -600..600），
+    const box = textNode.__textBox;
+    if (box.__beastBase == null) box.__beastBase = Number(box.base) || 0;
+    box.base = box.__beastBase + dy;
+    const str = (box.lines || []).map((line) => line && line.tx != null ? line.tx : '').join('\n');
+    if (window.SfRender && SfRender.setText) SfRender.setText(textNode, str);
+  }
+  function wireBeast(view, page, container, quiet) {
     const t = T();
     clearPetArt(container);
-    showBuildingLevel(container, 'beast', '幻兽牧场', 'left:18px;top:96px');
+    if (!quiet) showBuildingLevel(container, 'beast', '幻兽牧场', 'left:18px;top:96px');
     const list = ensureSelectedPet();
-    const cap = Math.max(1, Number((State.state() || {}).petsCapacity) || 6);
-    /* 格子数按「牧场容量」算，不按已有幻兽数算：空位也要画出来。
-     * 老存档若已有超出容量的幻兽，仍按实际数量补足，避免把已有幻兽藏掉。 */
+    const cap = State.petCapacity();
+    // 格子数按「牧场容量」算，不按已有幻兽数算：空位也要画出来。
+    // 老存档若已有超出容量的幻兽，仍按实际数量补足，避免把已有幻兽藏掉。
     const slotCount = Math.max(cap, list.length);
     const pageCount = Math.max(1, Math.ceil(slotCount / 6));
     beastPage = Math.max(1, Math.min(pageCount, Number(beastPage) || 1));
@@ -663,7 +700,7 @@
       const cell = clipOf(view, 'c' + i);
       const nameNode = clipOf(view, 'text' + i);
       if (!inRange) {
-        /* 最后一页没被容量填满的那几格：整格不显示（原版 `gotoAndStop(6)` 的等价做法）。 */
+
         setVisible(cell, false);
         if (cell) {
           stopAt(cell, 1);
@@ -676,13 +713,12 @@
       setVisible(cell, true);
       if (pet) {
         if (cell) {
-          stopAt(cell, 1);                         // 有 level 文本的是第 1 帧；第 2 帧反而丢了它
+          stopAt(cell, 1);
           hidePetLevel(cell);
           wireClickable(cell, () => { selectedPetKey = pet.key; openPetDetail(pet); });
-          /* `wireClickable` 的 hover 会拨帧（2=悬停档，离开时回 1）；第 1 帧重建后
-           * 画稿自带的 "lv23" 又回来了 —— 用户看到的「所有幻兽都显示 lv23」就是悬停过一次
-           * 之后漏出占位串。这里在回来/离开的帧重建之后都再收一次。 */
-          if (cell.g) {
+
+          if (cell.g && !cell.__beastHover) {
+            cell.__beastHover = true;
             cell.g.addEventListener('mouseenter', () => hidePetLevel(cell));
             cell.g.addEventListener('mouseleave', () => hidePetLevel(cell));
           }
@@ -691,11 +727,8 @@
         if (cell && cell.g && container) {
           const hr = container.getBoundingClientRect();
           const cr = cell.g.getBoundingClientRect();
-          /* 屏幕 rect 先折回宿主的设计像素，再按格子宽高的 82% / 68% 摆。
-           * 以前直接拿屏幕像素写 left/width，外层 `--uiscale` 会再乘一次：
-           * 卡片实测偏右约 23px、宽了 7%，沈王爷/异星人/神灯都被推到卡面右侧。 */
-          /* ⚠ 垂直要"上下各余 16%"居中（0.16 = (1−0.68)/2）：2026-10-19 用户口径
-           * 「幻兽都偏上」—— 原来顶部只留 4%、底部留 28%，六只全部贴着格子上沿。 */
+
+          // ⚠ 垂直要"上下各余 16%"居中（0.16 = (1−0.68)/2）：2026-10-19 用户口径
           const cw = cr.width / hs;
           const ch = cr.height / hs;
           const art = document.createElement('div');
@@ -707,7 +740,7 @@
           container.appendChild(art);
           mountPetArt(art, pet).then(() => {
             if (!art.isConnected) return;
-            /* 换帧/重包之后原版 level 文本可能被重建，再收一次。 */
+
             hidePetLevel(cell);
             const lv = document.createElement('span');
             lv.className = 'ssfight-pet-level sf-clickthrough';
@@ -724,12 +757,14 @@
         if (t) t.setText(nameNode, '');
       }
     }
+    if (!list.length) alignBeastHint(view, container);
     const left = clipOf(view, 'left'), right = clipOf(view, 'right');
     setVisible(left, beastPage > 1);
     setVisible(right, beastPage < pageCount);
-    /* 3156 的第 2 帧是空帧：悬停必须保持第 1 帧，否则箭头会“消失”。 */
-    wireClickable(left, () => { if (beastPage > 1) { beastPage--; openPage('beast'); } }, { hover: 1 });
-    wireClickable(right, () => { if (beastPage < pageCount) { beastPage++; openPage('beast'); } }, { hover: 1 });
+    // 3156 的第 2 帧是空帧：悬停必须保持第 1 帧，否则箭头会“消失”。
+    wireClickable(left, () => { if (beastPage > 1) { beastPage--; repaintBeast(); } }, { hover: 1 });
+    wireClickable(right, () => { if (beastPage < pageCount) { beastPage++; repaintBeast(); } }, { hover: 1 });
+    if (quiet) return;
     wireClickable(clipOf(view, 'button5'), backToVillage);
     wireClickable(clipOf(view, 'button1'), openHatch);
     wireClickable(clipOf(view, 'button2'), openTeam);
@@ -738,8 +773,16 @@
     wireClickable(clipOf(view, 'levelup'), () => openPage('beast-up'));
     showNote(container, PAGES.beast.note);
   }
+  // 同 repaintChooser：翻页只重画 6 个格子，不拆 4381 整页、不重拉 tags-summons。
+  function repaintBeast() {
+    if (!current || current.key !== 'beast') return false;
+    clearPetArt(current.container);
+    try { wireBeast(current.view, current.page, current.container, true); }
+    catch (e) { if (window.__errs) window.__errs.push('village beast: ' + (e && e.message)); return false; }
+    return true;
+  }
 
-  /* ---------- 孵化 ---------- */
+
   function wireBeastHatch(view, page, container) {
     preparePetPage(view, 'textMc egg button1 button2');
     setTextByName(clipOf(view, 'textMc'), 'text1', '孵化点：' + (Number((State.state() || {}).hatchPoint) || 0));

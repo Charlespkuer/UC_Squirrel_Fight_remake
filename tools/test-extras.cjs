@@ -386,6 +386,7 @@ test('经验竞技冠亚季四名分别150/100/50/30，半决赛落败必须再�
     assert.equal(s.exp, 0); assert.equal(g.modals.at(-1).title, semiWin === 0 ? '晋级决赛' : '争夺季军');
     g.modalClick(); g.settle(1, secondWin); g.settle(1, secondWin);
     assert.equal(s.exp, reward); assert.equal(s.goldPoint, 100); assert.equal(s.energy, 60);
+    assert.equal(s.goldCup, place === '冠军' ? 1 : 0, '只有竞技场冠军得 1 金杯');
     assert.match(g.modals.at(-1).html, new RegExp('获得' + place)); assertBalanced(g.markup);
   }
 });
@@ -690,6 +691,7 @@ test('金杯商店 23 件商品都能落袋，生命转化丸可用', () => {
   const g = setup(), s = g.c.State.state();
   s.level = 30; s.integral = 99999; s.goldCup = 99999; s.goldPoint = 99999;
   s.rankPurchases = {}; s.rankMonthPurchases = {}; s.rankPurchaseTotals = {}; s.rankPurchaseMonth = '';
+  g.advance(80 * 86400000);
   const items = g.c.ClassicExtras.rankGoodsList();
   const gears0 = s.gears.length;
   for (const [index, item] of items.entries()) {
@@ -719,31 +721,31 @@ test('金杯商店 23 件商品都能落袋，生命转化丸可用', () => {
   assert.equal(loaded.props[14], undefined, '使用后消耗 1 个');
 });
 
-test('力敏速血永久丸按账号累计限购 1 次，跨周也不重置', () => {
-  /* 原版 `timesLimit=1` + 服务端 buyCounts：这四件是**账号级**限购，不是每周刷新。
-   * 复刻以前把所有 timesLimit 都当周限，导致每周都能再买一个、属性无限叠。 */
+test('力敏速血永久丸共用累计额度，每月增加 2 次', () => {
   const g = setup(), s = g.c.State.state();
   s.level = 30; s.integral = 2000; s.goldCup = 2000; s.goldPoint = 500;
-  const choose = () => {
+  const choose = (id) => {
     g.c.ClassicExtras.rankShop();
     g.click('rank-shop-next');
-    g.page().querySelector('[data-goods="7"]').onclick();
+    g.page().querySelector('[data-goods="' + id + '"]').onclick();
   };
-  choose(); g.modalClick();
-  assert.equal(s.rankPurchaseTotals[7], 1, '第一次购买记进账号累计账');
-  assert.equal(s.rankPurchases[7], undefined, '永久丸不再记进按周账');
-  assert.equal(s.props[16], 1, '力量永久 +1 进入背包');
+  choose(7); g.modalClick(); choose(8); g.modalClick();
+  assert.equal(s.rankStatUsed, 2, '四种永久属性货共用已兑次数');
+  assert.equal(s.props[16], 1); assert.equal(s.props[17], 1);
   const cup = s.goldCup;
-  choose(); g.modalClick();
-  assert.match(g.modals.at(-1).html, /账号累计只能兑换 1 次/);
-  assert.equal(s.rankPurchaseTotals[7], 1, '第二次被账号上限拦住');
-  assert.equal(s.goldCup, cup, '被拦住时不扣金杯');
-  g.advance(8 * 86400000);                       // 跨到下一周（积分清零，重新打回门槛分）
+  choose(9); g.modalClick();
+  assert.match(g.modals.at(-1).html, /累计次数已用完/);
+  assert.equal(s.rankStatUsed, 2); assert.equal(s.goldCup, cup, '额度用完时不扣金杯');
+  g.advance(8 * 86400000);
   g.c.ClassicExtras.rankShop(); s.integral = 2000;
-  choose(); g.modalClick();
-  assert.match(g.modals.at(-1).html, /账号累计只能兑换 1 次/);
-  assert.equal(s.rankPurchaseTotals[7], 1, '跨周也不重置');
-  assert.equal(s.props[16], 1);
+  choose(9); g.modalClick();
+  assert.match(g.modals.at(-1).html, /累计次数已用完/);
+  assert.equal(s.props[18], undefined, '跨周不会增加额度');
+  g.advance(80 * 86400000);
+  g.c.ClassicExtras.rankShop(); s.integral = 2000;
+  choose(9); g.modalClick();
+  assert.equal(s.props[18], 1, '跨月后获得新的累计额度');
+  assert.equal(s.rankStatUsed, 3);
 });
 
 test('抽奖首抽免费、防双击，付费经验奖扣20并真正升级', () => {
@@ -867,12 +869,12 @@ test('对手等级封顶：随机挑战/擂台再抖也不会冒出 90 级以上
   }
 });
 
-test('魔法袋回到天梯商店：180 积分 + 2000 金杯 + 200 金松果，账号限 1 次', () => {
+test('魔法袋：180 积分 + 800 金杯 + 200 金松果，每月限 1 次', () => {
   const g = setup(), s = g.c.State.state();
   s.level = 30; s.integral = 180; s.goldCup = 2000; s.goldPoint = 200;
   const goods = g.c.ClassicExtras.rankGoodsList().find((x) => String(x.id) === '19');
   assert.ok(goods, '天梯商店要补回原版的魔法袋（goods id 19）');
-  assert.deepEqual([goods.goodsId, goods.cup, goods.gold, goods.integral], ['79', '2000', '200', '180']);
+  assert.deepEqual([goods.goodsId, goods.cup, goods.gold, goods.integral], ['79', '800', '200', '180']);
   /* 2026-11 用户口径：金杯商店 23 件商品的积分门槛整体下调，第二套狂战单独 400。 */
   const integral = {
     1: 50, 2: 50, 3: 50, 4: 50, 5: 100, 6: 100, 7: 200, 8: 200, 9: 200, 10: 200,
@@ -883,16 +885,16 @@ test('魔法袋回到天梯商店：180 积分 + 2000 金杯 + 200 金松果，�
     assert.equal(Number(g.c.rankgoodsMap.getValue(id).integral), value, '商品 ' + id + ' 的积分门槛');
   }
   const lim = g.c.ClassicExtras.rankLimitInfo(goods);
-  assert.equal(lim.account, true, '账号级限购');
+  assert.equal(lim.monthly, true, '每月限购');
   assert.equal(lim.limit, 1);
   g.c.ClassicExtras.rankBuy('19'); g.modalClick(1);
   assert.equal(s.props[79], 1, '兑换到 1 个魔法袋');
-  assert.equal(s.goldCup, 0); assert.equal(s.goldPoint, 0);
-  assert.equal(s.rankPurchaseTotals[19], 1, '记进账号累计账');
-  s.goldCup = 2000; s.goldPoint = 200;
+  assert.equal(s.goldCup, 1200); assert.equal(s.goldPoint, 0);
+  assert.equal(s.rankMonthPurchases[19], 1, '记进月度账');
+  s.goldCup = 800; s.goldPoint = 200;
   g.c.ClassicExtras.rankBuy('19');
-  assert.equal(s.props[79], 1, '第二次被账号上限拦住');
-  assert.equal(s.rankPurchaseTotals[19], 1);
+  assert.equal(s.props[79], 1, '第二次被月度上限拦住');
+  assert.equal(s.rankMonthPurchases[19], 1);
 });
 
 test('抽奖离开动画后奖品已保存，重入可继续且旧计时器不会重发奖励', () => {
@@ -1416,7 +1418,7 @@ test('排行榜：离线模拟、包含自己、三个排序都成立', () => {
   assertBalanced(low.markup);
 });
 
-test('VIP 页面：显示原版 8 条特权与两档价格，不删除系统页原有分页', () => {
+test('VIP 页面：显示 7 条特权与两档价格，不删除系统页原有分页', () => {
   const g = setup();
   g.c.State.state().goldPoint = 5000;
   g.c.ClassicExtras.vip();
@@ -1427,6 +1429,7 @@ test('VIP 页面：显示原版 8 条特权与两档价格，不删除系统页�
   assert.match(vipHtml, /7 \u5929[\s\S]*?150/, '7 天 150 金松果');
   assert.match(vipHtml, /30 \u5929[\s\S]*?500/, '30 天 500 金松果');
   assert.match(vipHtml, /被动经验上限/);
+  assert.doesNotMatch(vipHtml, /主动挑战VIP/);
   assertBalanced(g.markup);
 });
 

@@ -133,6 +133,42 @@
     return true;
   }
 
+  const warmedUrls = new Set();
+  let prefetchGen = 0;
+  let prefetchCtrl = null;
+  function warmUrl(url, signal) {
+    const u = String(url || '');
+    if (!u || warmedUrls.has(u)) return Promise.resolve(!!u);
+    if (typeof fetch !== 'function') return Promise.resolve(false);
+    warmedUrls.add(u);
+    return fetch(u, { cache: 'default', signal })
+      .then((r) => (r && r.ok ? r.arrayBuffer().then(() => true) : false))
+      .then((ok) => { if (!ok) warmedUrls.delete(u); return ok; }, () => { warmedUrls.delete(u); return false; });
+  }
+  function prefetch(files) {
+    cancelPrefetch();
+    const gen = prefetchGen;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    prefetchCtrl = ctrl;
+    const signal = ctrl ? ctrl.signal : undefined;
+    return (Array.isArray(files) ? files : []).reduce((chain, file) => {
+      const f = String(file || '');
+      if (!f) return chain;
+      return chain.then(() => {
+        if (gen !== prefetchGen) return false;
+        if (bundle && bundle.extraLists && bundle.extraLists.has(f)) return true;
+        return warmUrl(BASE + f, signal);
+      });
+    }, Promise.resolve(true));
+  }
+  function cancelPrefetch() {
+    prefetchGen++;
+    if (prefetchCtrl) {
+      try { prefetchCtrl.abort(); } catch (e) {}
+      prefetchCtrl = null;
+    }
+  }
+
   const el = (name, attrs) => {
     const n = document.createElementNS(SVGNS, name);
     if (attrs) for (const k in attrs) if (attrs[k] !== undefined && attrs[k] !== null) n.setAttribute(k, attrs[k]);
@@ -1158,8 +1194,15 @@
     else node.setAttribute(name, next);
   }
   function applyNodeXform(node) {
-    const t = ((node.__baseMa ? 'matrix(' + node.__baseMa + ')' : '') + ' ' + (node.__extra || '')).trim();
+    const t = ((node.__baseMa ? 'matrix(' + node.__baseMa + ')' : '') + ' ' + (node.__extra || '') + ' ' + (node.__nudge || '')).trim();
     updateAttribute(node, 'transform', t);
+  }
+  function nudge(node, dx, dy) {
+    const g = node && (node.g || node);
+    if (!g) return false;
+    g.__nudge = 'translate(' + (Number(dx) || 0) + ',' + (Number(dy) || 0) + ')';
+    applyNodeXform(g);
+    return true;
   }
   MovieClip.prototype.applyXform = function () { applyNodeXform(this.g); };
   MovieClip.prototype.setDepthExtra = function (depth, extra) {
@@ -1432,11 +1475,11 @@
   }
 
   window.SfRender = {
-    load, loaded, loadExtra, loadTable, releaseExtra, queueExtraRelease, mount, mountSymbol, buildFrames, stopTicker,
+    load, loaded, loadExtra, loadTable, releaseExtra, queueExtraRelease, prefetch, cancelPrefetch, mount, mountSymbol, buildFrames, stopTicker,
     /** iOS 回前台重解码 SVG 位图 + 强制图层重绘（main.js 的恢复钩子调用）。 */
     repaintRaster,
     /** 会真的按换行断行；opts.wrap=true 时按字段框宽折行。 */
-    setText,
+    setText, nudge,
     /** 只在放不下时缩字号（不裁字、不横向压扁）；见 `fitTextWidth` 的注释。 */
     fitTextWidth,
     /** 按最终字号重算多行文本的首行基线与行距（缩字号后必须一起收，避免第二行压到下一个字段）。 */

@@ -1561,7 +1561,7 @@
   const REPAIR_AT = {
     mc1: { x: 450, y: 250, scale: 1 },
     mc3: { x: 190, y: 120, scale: 0.7 },
-    mc4: { x: 400, y: 100, scale: 1 },
+    mc4: { x: 360, y: 100, scale: 1 },
   };
   let repairBundle = 0;               // 0 未加载 / 1 加载中 / 2 可用 / -1 加载失败
   let repairBundlePromise = null;
@@ -1787,8 +1787,7 @@
     };
     const paintBuildingNumbers = () => {
       if (!(window.State && State.building)) return;
-      /* 祭坛等级数字在 homeMc.num1（不是 mc1 里）：原版 showUpgrading() 就是
-       * showNumber(level, homeMc.num1, ...)；只扫 mc1/mc3/mc4 会让祭坛牌子只剩 "Lv"。 */
+
       const altar = State.building('altar');
       const altarNum = rel('num1');
       if (altarNum) {
@@ -1803,15 +1802,129 @@
         const b = State.building(key);
         removeHomeLevelBadge(view, key);
         if (!numClip) {
-          /* 高等级画稿里 num 图层被导出丢了（mc3/mc4 只有第 1 帧有 num）。
-           * 不要再补 DOM 数字：getBoundingClientRect() 是屏幕坐标，而 CSS left/top 写的是
-           * #ui 设计坐标，iOS/全面屏缩放后数字会飘到别的图标上；原版画稿自带等级牌。 */
+          // 高等级画稿里 num 图层被导出丢了（mc3/mc4 只有第 1 帧有 num）。
+          // ⚠ 不要再补一个 DOM 数字：`getBoundingClientRect()` 返回的是屏幕坐标，
+          // 但 CSS 的 left/top 写在 #ui 的设计坐标里；iOS / 全面屏缩放后会把
           continue;
         }
         if (!b) { blankDigits(numClip); continue; }
+
         if (mc === 'mc1' && (State.buildingTier ? State.buildingTier(b.level) : 1) !== 1) { blankDigits(numClip); continue; }
         showNumber(String(b.level), numClip, 0, 0, 'left', 2);
       }
+      // 数字画完后按实际字宽重排等级牌子（字宽会随 1/2 位数变化）。
+      try { centerAltarLabel(); } catch (e) {}
+      try { nudgeBeastLabel(); } catch (e) {}
+    };
+    // 等级牌子由「底板 / 祭坛字 / 内嵌 Lv / 数字」几件素材拼成，原版底板按两位等级留宽：
+    // 祭坛拿到 1 位数时整组字偏左。按底板与整组字的包围盒把字在框内居中（每次重画都重算）。
+    const labelBase = (node) => {
+      if (!node) return '';
+      if (node.__labelBase == null) node.__labelBase = node.getAttribute('transform') || '';
+      return node.__labelBase;
+    };
+    const moveLabelPart = (node, dx, dy, extra) => {
+      if (!node) return;
+      const base = labelBase(node);
+      node.setAttribute('transform', 'translate(' + dx + ',' + dy + ')' + (extra ? ' ' + extra : '') + (base ? ' ' + base : ''));
+    };
+    const resetLabelPart = (node) => { if (node) node.setAttribute('transform', labelBase(node)); };
+    const placementOf = (clip, id) => {
+      if (!clip || !clip.nodes) return null;
+      for (const rec of clip.nodes.values()) if (String(rec.id) === String(id)) return rec;
+      return null;
+    };
+    // 祭坛牌子是 homeMc 下的独立放置（7117 底板 / num1 数字 / 7118 祭坛字），
+    // 不在 mc1 里；按原深度顺序返回，稍后整组搬进 mc1 的 uc-pop 壳。
+    const altarSignNodes = () => {
+      const plateRec = placementOf(home, 7117);
+      const wordRec = placementOf(home, 7118);
+      const num = rel('num1');
+      return [
+        plateRec && (plateRec.wrap || plateRec.node),
+        num && num.g,
+        wordRec && (wordRec.wrap || wordRec.node),
+      ].filter(Boolean);
+    };
+    // 牌子原本按 homeMc 坐标摆放；搬进 mc1 后要先套一层 mc1 逆矩阵，
+    // 视觉位置才不变，之后才会跟本体一起缩放。
+    const bridgeAltarSign = () => {
+      const mc1 = rel('mc1');
+      const pop = mc1 && mc1.g && mc1.g.querySelector(':scope > g.uc-pop');
+      if (!pop) return false;
+      const base = String(mc1.g.__baseMa || '').split(',').map(Number);
+      if (base.length !== 6 || !base.every((v) => Number.isFinite(v))) return false;
+      const [a, b, c, d, e, f] = base;
+      const det = a * d - b * c;
+      if (!det) return false;
+      let bridge = pop.querySelector(':scope > g.sf-village-sign-bridge');
+      if (!bridge) {
+        bridge = el('g');
+        bridge.setAttribute('class', 'sf-village-sign-bridge');
+        bridge.setAttribute('transform', 'matrix(' + [d / det, -b / det, -c / det, a / det,
+          (c * f - d * e) / det, (b * e - a * f) / det].join(',') + ')');
+      }
+      // 永远把桥接组放到最后：mc1 切帧时新节点会追加到 pop 里，牌子不能被盖住。
+      pop.appendChild(bridge);
+      for (const node of altarSignNodes()) {
+        if (node.parentNode !== bridge) bridge.appendChild(node);
+        node.classList.add('sf-village-sign');
+        node.style.cursor = 'pointer';
+        node.style.pointerEvents = 'auto';
+      }
+      return true;
+    };
+    const centerAltarLabel = () => {
+      const plateRec = placementOf(home, 7117);
+      const wordRec = placementOf(home, 7118);
+      const numClip = rel('num1');
+      if (!plateRec || !wordRec || !numClip) return;
+      const plate = plateRec.wrap || plateRec.node;
+      const word = wordRec.wrap || wordRec.node;
+      const num = numClip.g || numClip;
+      if (!plate || !word || !num) return;
+      const frame = plate.getBoundingClientRect();
+      if (!(frame.width > 0)) return;
+      // 底板的两条大路径是框，其余小路径是内嵌的 Lv 字：按宽度区分，素材重导也不会认错。
+      const glyphs = [...plate.children].filter((node) => {
+        if (!node || String(node.tagName).toLowerCase() !== 'path') return false;
+        const r = node.getBoundingClientRect();
+        return r.width > 0 && r.width < frame.width * 0.5;
+      });
+      const parts = [word, num, ...glyphs];
+      parts.forEach(resetLabelPart);
+      const boxes = parts.map((node) => node.getBoundingClientRect());
+      const left = Math.min(...boxes.map((r) => r.left));
+      const right = Math.max(...boxes.map((r) => r.right));
+      const dxScreen = ((frame.left + frame.right) - (left + right)) / 2;
+      if (!(Math.abs(dxScreen) >= 0.5)) return;
+      const ctm = plate.getScreenCTM ? plate.getScreenCTM() : null;
+      const scale = ctm ? Math.hypot(ctm.a, ctm.b) : 0;
+      if (!(scale > 0)) return;
+      const dx = dxScreen / scale;
+      parts.forEach((node) => moveLabelPart(node, dx, 0));
+    };
+    // 幻兽牌子（mc4 第 1 帧的底板 + 数字）在原画里略偏右下且带约 1.2° 倾斜：
+    // 整体往左上挪，再以底板中心转回水平。位移是 mc4 内的局部单位（mc4 本身 0.32 缩放）。
+    const BEAST_LABEL_SHIFT = [-25, -17];
+    const BEAST_LABEL_TILT = 1.2;
+    const nudgeBeastLabel = () => {
+      const mc4 = rel('mc4');
+      if (!mc4) return;
+      const plateRec = placementOf(mc4, 7102);
+      const plate = plateRec && (plateRec.wrap || plateRec.node);
+      const num = mc4.byName ? mc4.byName('num') : null;
+      if (!plate || !num || !num.g) return;
+      let rot = '';
+      try {
+        const b = plate.getBBox();
+        if (b && b.width > 0) {
+          const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+          rot = 'rotate(' + BEAST_LABEL_TILT + ',' + cx + ',' + cy + ')';
+        }
+      } catch (e) {}
+      moveLabelPart(plate, BEAST_LABEL_SHIFT[0], BEAST_LABEL_SHIFT[1], rot);
+      moveLabelPart(num.g, BEAST_LABEL_SHIFT[0], BEAST_LABEL_SHIFT[1], rot);
     };
     /** 把一对位图数字留在**末帧（空白档）**（第 1 帧是数字 0，不能留）。 */
     const blankDigits = (numClip) => {
@@ -2015,6 +2128,7 @@
         });
       } catch (e) {}
     }
+    try { bridgeAltarSign(); } catch (e) {}
     /* ⚠ 上面每一步 measureFrameBoxes/popWrap/悬停切帧都会重建立绘子树，把 num 拨回占位
      * （神迹/幻兽闪成 00）；所有会换帧的接线做完后再同步重画一次。 */
     try { paintBuildingNumbers(); paintBuildTimers(); } catch (e) {}

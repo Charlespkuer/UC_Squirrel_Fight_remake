@@ -852,6 +852,7 @@
   const HUD_STOP = 8;                          // `7703` 血条：第 8 帧 `stop(); showFightInfo(this)`
   /** 相邻两拍之间的呼吸（现代播放器 `battle.js` 每回合收尾 `await wait(170)`）。 */
   const ROUND_GAP = 170;
+  const CLUB_TICK_GAP = 240;
   const backHook = (acts, hooks, key) => {
     const at = acts && acts.back;
     if (!at || !hooks || !hooks[key || 'back']) return undefined;
@@ -2165,8 +2166,7 @@
 
   const FIGHT_CORE_FILE = 'tags-fight-core.json';
   const fightChunkFile = (sym) => 'tags-fight-' + String(sym) + '.json';
-  /* 本场可能出现的攻击动作：战斗结果的每一拍 + 双方武器/技能/幻兽的静态可能。
-   * 只加载这些动作包，核心包（受击/闪避/防御技/HUD/战果）常驻。 */
+  /* 有完整录像时只加载实际回合；战前预选才按双方面板静态预算。 */
   function fightAttackSymbols(o) {
     const syms = new Set();
     const addFrame = (frame) => {
@@ -2174,21 +2174,59 @@
       if (acts && acts.sym) syms.add(String(acts.sym));
     };
     addFrame(1); addFrame(11);
-    const rounds = (o && o.result && Array.isArray(o.result.rounds)) ? o.result.rounds : [];
+    const hasReplay = !!(o && o.result && Array.isArray(o.result.rounds));
+    const rounds = hasReplay ? o.result.rounds : [];
     for (const r of rounds) addFrame(attackPlan(r).frame);
-    for (const f of [o && o.me, o && o.foe]) {
+    if (!hasReplay) for (const f of [o && o.me, o && o.foe]) {
       if (!f) continue;
       for (const w of (Array.isArray(f.weapons) ? f.weapons : [])) addFrame(RANGED.has(Number(w && w.id)) ? 3 : 2);
       for (const s of (Array.isArray(f.skills) ? f.skills : [])) {
         const pair = SKILL_ATTACK_FRAME[Number(s && s.id)];
-        if (pair) { addFrame(pair[0]); addFrame(pair[1]); }
+        if (pair) addFrame(pair[Number(s && s.level) > 10 ? 1 : 0]);
       }
       for (const p of hudPetList(f)) addFrame(29 + Number(p.id));
     }
     return [...syms];
   }
+  // 主页空闲时预取核心包；失败只返回 null，不影响后续开战自己再拉。
+  function preloadCore() {
+    try { return SfRender.loadExtra(FIGHT_CORE_FILE).catch(() => null); } catch (e) { return Promise.resolve(null); }
+  }
+  // 挑战页选中对手后预算本场动作包并预热 HTTP 缓存；`loadFightAssets` 开打时只做解析。
+  // 只按双方面板算静态可能（录像里的随机拍是它的子集），同一套对手不重复发起。
+  let prefetchedMatchKey = '';
+  function prefetchMatch(foe) {
+    const f = foe && (foe.fighter || foe);
+    if (!f || !window.SfRender || !SfRender.prefetch) return false;
+    const me = {
+      weapons: (window.State && State.myWeapons) ? State.myWeapons() : [],
+      skills: (window.State && State.mySkills) ? State.mySkills() : [],
+      pets: (window.State && State.petTeam) ? State.petTeam() : [],
+    };
+    const sig = (list) => (Array.isArray(list) ? list : [])
+      .map((v) => Number(v && v.id) + ':' + Number(v && v.level)).join(',');
+    const key = [sig(me.weapons), sig(me.skills), sig(me.pets), sig(f.weapons), sig(f.skills), sig(f.pets)].join('|');
+    if (key === prefetchedMatchKey) return false;
+    prefetchedMatchKey = key;
+    const files = [];
+    if (hudPetList(me).length || hudPetList(f).length) files.push('tags-fight-pets.json');
+    files.push(...fightAttackSymbols({ me, foe: f }).map(fightChunkFile));
+    if (foe && foe.campaign) files.push('tags-campaign-boss.json');
+    files.push('tags-fight-result.json');
+    // 核心包优先：先等它下完再预热动作包，别让十几包把核心挤慢。
+    Promise.resolve(preloadCore()).then(() => {
+      if (key !== prefetchedMatchKey || live) return;
+      try { SfRender.prefetch(files); } catch (e) {}
+    }, () => {});
+    return true;
+  }
   async function loadFightAssets(o) {
-    await SfRender.loadExtra(FIGHT_CORE_FILE);
+    // 开打后立刻停掉串行预热：它占着缓存锁，会让 Promise.all 的动作包排队。
+    try { if (SfRender.cancelPrefetch) SfRender.cancelPrefetch(); } catch (e) {}
+    // 核心包先落地：动作包等它下完再并行，避免核心和十几包抢同一条带宽。
+    let anim = Promise.resolve(false);
+    try { if (window.Engine && Engine.loadAnim) anim = Engine.loadAnim().catch(() => false); } catch (e) {}
+    await Promise.all([anim, SfRender.loadExtra(FIGHT_CORE_FILE)]);
     const syms = fightAttackSymbols(o);
     const files = syms.map(fightChunkFile);
     if (files.length) {
@@ -2816,6 +2854,9 @@
     defender.setStatu(effectStatu(r));
 
     const acts = ATTACK_ACTS[attackPlan(r).frame] || {};
+    const clubTick = Number(r.clubFirstTick) || 0;
+    const clubFakeSide = r.fakeDie ? Number(r.fakeDieSide == null ? def : r.fakeDieSide) : -1;
+    let clubTickReady = null;
     let hit = false, guarded = false, healed = false;
     let defend = null, back = null;
     /* 归位 / 反击：原版是**受击动画自己**在 `_root.attackBack()` 那一帧起手的
@@ -2828,7 +2869,7 @@
     const startBack = () => {
       if (back || aborted()) return;
       if (r.counterDmg || r.counterFakeDie || r.counterRebound || r.counterBlocked) {
-        back = runCounter(rec, r, att, def, attacker, defender, aborted);
+        back = clubTickReady ? clubTickReady.then(() => runCounter(rec, r, att, def, attacker, defender, aborted)) : runCounter(rec, r, att, def, attacker, defender, aborted);
         return;
       }
       /* ⚠ 出手动画的末帧是**留在对面身边**的（`5630` 第 17 帧把静止姿势 `5616` 摆在
@@ -2844,16 +2885,21 @@
       rec.impactVia = via || 'hook';
       /* 防御技（绝对防御 16 / 龟甲术 7）的起手：**照现代播放器，落在挨打那一刻**
        * 参考现代版的做法，进行修正"，于是这一拍改成**命中时才举盾**。 */
-      if (!guarded) guarded = defender.useSkillDefense(r);
+      if (!guarded && !(clubTick && clubFakeSide === def)) guarded = defender.useSkillDefense(r);
       /* 这一拍如果**还带着反击**，先把血条停在「主攻击命中后、反击结算前」：
        * Sim 的 `hpAfter` 是整拍结算后的终值（含 counterDmg / 反伤 / 装死），
        * 直接套上去会让反击伤害在**敌人刚被砍中**那一帧就提前扣掉 —— 用户 2026-11 口径：
        * "敌人触发反击的时候，扣血条的显示与动画同步，不要提前触发扣血条的显示"。
        * 反击命中那一刻 `runCounter().settle()` 会再走一次 `applyHp(rec, r)` 写终值。 */
       applyHp(rec, r, { beforeCounter: true });
+      const hpAfterClubTick = clubTick && Array.isArray(r.hpAfter) ? Math.max(0, Math.min(rec.maxHp[def], Number(r.hpAfter[def]) || 0)) : rec.hps[def];
+      if (clubTick) {
+        rec.hps[def] = Math.max(0, Math.min(rec.maxHp[def], Number(r.clubHpBeforeTick) || 0));
+        if (rec.fighters[def]) rec.fighters[def].blood.leftBlood = rec.hps[def];
+      }
       /* 闪开了就没有伤害数字（`Squirrel.beAttack` 的 `defenseType == 1` 那一支只改身体帧）。
        * 护盾吸收的那一截也并入这次红字（用户 2026-11 口径：打到盾上不能没有伤害数字）。 */
-      const shownDmg = (Number(r.dmg) || 0) + (Number(r.shellAbsorb) || 0);
+      const shownDmg = (Number(r.dmg) || 0) - clubTick + (Number(r.shellAbsorb) || 0);
       if (shownDmg && !r.dodge) {
         /* 幸运一击：`boomCount > 1` 走原版 `boom()` 的多球分裂（分段飘字 + 复制球）。 */
         if (!(Number(r.boomCount) > 1 && boomSplit(rec, attacker, r, def, aborted, shownDmg))) {
@@ -2869,15 +2915,26 @@
       if (rec.hud) refreshBlood(rec.hud);
       /* 血见底就**当场**起倒地动画：原版 `Player.reduceBlood` 里紧接着就 `checkDead()` →
        * 装死 / 绝对防御挡下来的那些不算死（`defensePlan` 会走 defenseSkills）。 */
-      if (rec.hps[def] <= 0 && !r.fakeDie && !defender.isDead()) {
-        defend = defender.dead(0);
-        /* 倒地之后出手方也要走回去：原版 `Squirrel.dead()`（:388）里 `canBeAttackBack == "true"`
-         * 时起一个 500ms 的定时器 `enemy.comeBack(0)`（`congratulation == 0` 才播，
-         * 也就是赶在胜利姿势之前回到原位）。 */
-        if (canBack) back = wait(500).then(() => (aborted() || attacker.isDead() ? null : attacker.comeBack(0)));
-      } else {
-        defend = defender.beAttack(r, { guarded: guarded, back: startBack });
+      const react = () => {
+        if (rec.hps[def] <= 0 && !r.fakeDie && !defender.isDead()) {
+          defend = defender.dead(0);
+          if (canBack) back = wait(500).then(() => (aborted() || attacker.isDead() ? null : attacker.comeBack(0)));
+        } else {
+          defend = defender.beAttack(r, { guarded: guarded, back: startBack });
+        }
+        return defend;
+      };
+      if (clubTick) {
+        clubTickReady = wait(CLUB_TICK_GAP).then(() => {
+          if (aborted()) return;
+          rec.hps[def] = hpAfterClubTick;
+          if (rec.fighters[def]) rec.fighters[def].blood.leftBlood = hpAfterClubTick;
+          floatNumber(def, clubTick, 'dot');
+          if (rec.hud) refreshBlood(rec.hud);
+        });
       }
+      if (clubTickReady && (clubFakeSide === def || hpAfterClubTick <= 0)) defend = clubTickReady.then(react);
+      else react();
       defender.specialEffect();
     };
     const onHeal = () => {
@@ -2896,6 +2953,7 @@
       else { applyHp(rec, r); if (rec.hud) refreshBlood(rec.hud); }
     }
     if (defend) await defend;
+    if (clubTickReady) await clubTickReady;
     /* 装死落在**出手方**身上（被反伤打死，`fakeDieSide` = 出手方）时，受击方那条路已经不演了
      * （见 `defensePlan`）——照现代播放器补一段给出手方自己（`battle.js` 的 reflectFakeDie）。 */
     if (!aborted() && r.fakeDie && Number(r.fakeDieSide == null ? def : r.fakeDieSide) === att
@@ -3546,6 +3604,9 @@
     _attackFrame: (r) => attackPlan(r).frame,
     /* 本场要加载哪些动作包（core 之外）：战斗结果每一拍 + 双方武器/技能/幻兽。 */
     _fightAttackSymbols: (o) => fightAttackSymbols(o),
+    _loadFightAssets: loadFightAssets,
+    preloadCore,
+    prefetchMatch,
     /* 幻兽帧：`29 + petId` 与原版 `squirrelAttackConfig` 的 attackType 4 段。 */
     _petAttackFrame: (petId) => 29 + Math.max(1, Math.min(32, Number(petId) || 1)),
     _petDefenseFrame: (petId) => PET_DEFENSE_FRAME[Number(petId)] || -1,

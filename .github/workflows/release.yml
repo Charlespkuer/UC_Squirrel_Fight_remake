@@ -45,7 +45,7 @@ jobs:
 
           build() {          # $1 = 包名后缀（mac / win）
             name="squirrel-web-$1"
-            out="dist/$name"
+            out="$PWD/dist/$name"
             rm -rf "$out"
             mkdir -p "$out"
             mkdir -p "$out/scripts/sync"

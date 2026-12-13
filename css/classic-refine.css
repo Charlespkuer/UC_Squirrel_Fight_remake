@@ -92,6 +92,9 @@
  * 谁身上"由路由器判定（SVG 原生命中测试是"谁画得晚谁赢"，相邻按钮的热区互相抢），
  * 这里的观感由 `.sf-hover` 承担，两条声明必须**逐字一致**。 */
 .uc-pop:hover,.uc-pop.sf-hover{transform:scale(1.035);filter:drop-shadow(0 0 4px rgba(255,226,122,.9)) brightness(1.04)}
+.uc-pop.sf-village-idle:not(.sf-hover):not(:hover):not(.pressed):not(.picked){animation:village-idle-breathe 2.8s ease-in-out infinite}
+@keyframes village-idle-breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.015)}}
+
 .uc-pop.picked{animation:uc-pop-pick .46s cubic-bezier(.34,1.5,.5,1)}
 .uc-pop.pressed{animation:uc-pop-press .16s ease-out;transition:none}
 @keyframes uc-pop-pick{0%{transform:scale(1)}35%{transform:scale(1.085)}64%{transform:scale(.985)}100%{transform:scale(1.035)}}
@@ -99,13 +102,22 @@
 @media (prefers-reduced-motion: reduce){
   .uc-pop{transition:none}
   .uc-pop:hover,.uc-pop.sf-hover{transform:none}
-  .uc-pop.picked{animation:none}
+  .uc-pop.sf-village-idle,.uc-pop.picked{animation:none}
   .uc-pop.pressed{animation:none}
 }
 
 /* 升级动画播放期间，建筑壳**不能挂 CSS filter / transform**：
  * 「松鼠修房子」是逐帧变化的 SVG 子树，Android WebView / 部分 Chromium 会沿用
  * `sf-repairing` 由 ui-main.js 在 5614 挂上/摘掉时同步；胶囊高亮与倒计时不受影响。 */
+/* WebView 的点击高亮按整块 SVG 热区绘制，软件图层下会盖住下一页。 */
+html.render-compat #ui .ssfight-home,
+html.render-compat #ui .ssfight-home svg{ -webkit-tap-highlight-color:transparent }
+html.render-compat #ui .ssfight-home g.uc-pop:not(.sf-village-idle){
+  transition:none;animation:none;transform:none;filter:none
+}
+html.render-compat #ui .ssfight-home g.uc-pop.pressed{opacity:.82}
+html.render-compat #ui .sf-gate-underlay{display:none}
+
 .uc-pop.sf-repairing,
 .uc-pop.sf-repairing:hover,
 .uc-pop.sf-repairing.sf-hover,
@@ -184,6 +196,9 @@ g.sf-repairing-host{filter:none}
    * 重新光栅化，粘住不动时白占一份离屏缓存。按下反馈仍由 `.pressed` 的关键帧给。 */
   html.is-touch .uc-pop:hover,
   html.is-touch .sf-cell .uc-pop:hover{transform:none}
+  /* iOS WebKit 的按下态 drop-shadow 会新建滤镜层，连续点背包格会掉帧；
+   * 触屏只留便宜一点的提亮，缩放反馈不变。 */
+  .sf-feedback.pressed{filter:brightness(1.06)}
 }
 @keyframes sf-feedback-press{0%,100%{transform:scale(var(--sf-current-scale))}45%{transform:scale(.962)}}
 @keyframes sf-feedback-pick{0%{transform:scale(1)}35%{transform:scale(1.13)}64%{transform:scale(.985)}100%{transform:scale(var(--sf-current-scale))}}
@@ -272,6 +287,8 @@ html[data-ui-mode="classic"] .classic-page.classic-tower,
 /* 战果页要压在升级页留下的 UP 背景（25）之上，但仍低于经典弹窗（30）。 */
 .sf-fight-result{position:absolute;top:0;right:0;bottom:0;left:0;inset:0;z-index:26;background:rgba(22,22,22,.2);pointer-events:auto}
 .sf-fight-result>svg{display:block;width:100%;height:100%}
+.sf-fight-wait{position:absolute;top:0;right:0;bottom:0;left:0;inset:0;z-index:27;pointer-events:none}
+.sf-fight-wait>svg{display:block;width:100%;height:100%}
 @media (prefers-reduced-motion: reduce){ .ssfight-note{transition:none} }
 
 .sf-npc-bob{transform-box:fill-box;transform-origin:center bottom;
@@ -495,10 +512,11 @@ html[data-ui-mode="classic"] .classic-page.classic-tower,
   transform:translate(-50%,-50%) translate(var(--nx,0px),var(--ny,0px));object-fit:contain;
   filter:drop-shadow(0 1px 0 rgba(90,59,34,.42))}
 .ssfight-state b{position:absolute;right:calc(var(--u,1px) * -6);bottom:calc(var(--u,1px) * -6);
-  min-width:calc(var(--u,1px) * 26);height:calc(var(--u,1px) * 26);box-sizing:border-box;
-  border-radius:calc(var(--u,1px) * 14);background:#835230;color:#fff7d7;font-weight:bold;
-  font-family:Georgia,serif;font-size:calc(var(--u,1px) * 19);line-height:calc(var(--u,1px) * 22);
-  text-align:center;padding:0 calc(var(--u,1px) * 5);font-style:normal;
+  min-width:calc(var(--u,1px) * 32);height:calc(var(--u,1px) * 32);box-sizing:border-box;
+  border-radius:calc(var(--u,1px) * 18);background:#835230;color:#fff7d7;font-weight:bold;
+  font-family:Georgia,serif;font-size:calc(var(--u,1px) * 23);line-height:1;
+  display:flex;align-items:center;justify-content:center;text-align:center;
+  padding:0 calc(var(--u,1px) * 5) calc(var(--u,1px) * 2);font-style:normal;
   border:calc(var(--u,1px) * 2) solid #fff3c9;
   text-shadow:0 1px 0 rgba(60,30,10,.55)}
 /* ⚠ 这里**不要**给 `.ssfight-state` 加"出现时弹一下"的 animation：
@@ -1075,6 +1093,26 @@ html[data-ui-mode="classic"] .classic-page.classic-tower,
 .sf-vector-button:hover{transform:translateY(-2px) scale(1.025);filter:brightness(1.05) drop-shadow(0 2px 2px #6b4a2433)}
 .sf-vector-button.pressed{transform:translateY(1px) scale(.97);filter:brightness(.98)}
 .sf-vector-button>svg{display:block;width:100%;height:100%;overflow:visible}
+
+/* 奖励邮件「领取」键：和 4419 取消键同尺寸的奶油胶囊；svg 自带 idle / hover 两层。 */
+.modal-buttons .uc-button.sf-svg-button{
+  width:200px;height:83.69px;min-width:200px;min-height:0;padding:0;border:0;border-radius:0;
+  background:none;box-shadow:none;color:transparent;font-size:0;line-height:0;text-shadow:none;
+  overflow:visible;transform-origin:center;transition:transform .12s cubic-bezier(.34,1.4,.64,1),filter .12s}
+.modal-buttons .uc-button.sf-svg-button>svg{display:block;width:100%;height:100%;overflow:visible;pointer-events:none}
+.modal-buttons .uc-button.sf-svg-button .claim-idle{transition:opacity .08s}
+.modal-buttons .uc-button.sf-svg-button .claim-hover{opacity:0;transition:opacity .08s}
+.modal-buttons .uc-button.sf-svg-button:hover .claim-idle,
+.modal-buttons .uc-button.sf-svg-button:focus-visible .claim-idle{opacity:0}
+.modal-buttons .uc-button.sf-svg-button:hover .claim-hover,
+.modal-buttons .uc-button.sf-svg-button:focus-visible .claim-hover{opacity:1}
+.modal-buttons .uc-button.sf-svg-button:hover{transform:translateY(-2px) scale(1.025);filter:brightness(1.03)}
+.modal-buttons .uc-button.sf-svg-button:active{transform:translateY(1px) scale(.97);filter:brightness(.98)}
+@media (prefers-reduced-motion:reduce){
+  .modal-buttons .uc-button.sf-svg-button{transition:none}
+  .modal-buttons .uc-button.sf-svg-button .claim-idle,
+  .modal-buttons .uc-button.sf-svg-button .claim-hover{transition:none}
+}
 
 .sf-rank-prep{position:absolute;top:0;right:0;bottom:0;left:0;inset:0;z-index:19;display:flex;align-items:center;justify-content:center;background:rgba(22,22,22,.2);pointer-events:auto}
 .sf-rank-prep>svg{display:block;width:100%;height:100%}

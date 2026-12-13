@@ -442,6 +442,19 @@ record('磁盘 32 级 + 残留 1 级 localStorage → 必须载入 32 级，并�
 /* 这批的启动优化：经典界面的战斗走 `SfFight`（SVG），现代 canvas 战斗那 80 多张图
  *（约 27 MB）不该再拖住首屏。以前 boot 里 `race(battleLoad, 2500ms)`，素材越多首屏越慢；
  * 现在只有现代界面会在首页挂好后空闲补拉，经典界面直接跳过。 */
+record('现代界面不预热经典战斗素材，省流量模式不后台预取', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
+  const part = source.slice(source.indexOf('  function scheduleClassicFightCore()'), source.indexOf('  function scheduleAnimWarm()'));
+  let classic = false, loads = 0;
+  const env = { window: { navigator: {}, SfFight: { preloadCore: () => { loads++; } } }, document: { hidden: false },
+    setTimeout: fn => fn(), uiModeIsClassic: () => classic };
+  env.navigator = env.window.navigator; env.SfFight = env.window.SfFight;
+  vm.runInNewContext(part + '\nthis.run = scheduleClassicFightCore;', env);
+  env.run(); assert.equal(loads, 0);
+  classic = true; env.navigator.connection = { saveData: true }; env.run(); assert.equal(loads, 0);
+  env.navigator.connection = {}; env.run(); assert.equal(loads, 1);
+});
+
 record('经典界面启动不预热 canvas 战斗图集（现代战斗专用，约 27 MB）', async () => {
   const game = makeGameCopy();
   const srv = startServer(game);

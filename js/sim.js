@@ -43,7 +43,7 @@
     maxConsecutiveActions: 5,
     // 闪避率掷骰与面板显示共用这个上限（藏品可叠出更高展示值）。
     dodgeCap: 55,
-    agiDrFloor: 1, agiDrCapAt: 250, agiDrCap: 0.30,
+    agiDrFloor: 0, agiDrCapAt: 300, agiDrCap: 0.30,
     speedExp: 0.36,
     // 暴击率上限；溢出的百分点按 1:1 加进暴击伤害（隐藏结算口径，不写进卡面）。
     critCap: 70,
@@ -414,12 +414,12 @@
   }
   const trueVal = (id, level) => (window.GData && GData.trueSkillValue ? GData.trueSkillValue(id, level) : 0);
   const trueW = (w, key) => (window.GData && GData.trueWeaponBonus ? GData.trueWeaponBonus(w, key) : 0);
-  // 勇者专属：武技真化后的白值乘数（真1~4 ×1.5，真5 ×2）。
+  // 勇者专属：武技真化后的白值乘数（真1~4 ×1.2，真5 ×1.5）。
   const trueBaseMul = (level) => {
     const lv = Math.max(1, Math.min(15, Math.floor(Number(level) || 1)));
-    return lv >= 15 ? 2 : lv >= 11 ? 1.5 : 1;
+    return lv >= 15 ? 1.5 : lv >= 11 ? 1.2 : 1;
   };
-  // 勇者真化白值：武技 真1~真4 ×1.5、真5 ×2；野球拳（12）不吃这档倍率。
+  // 勇者真化白值：武技 真1~真4 ×1.2、真5 ×1.5；野球拳（12）不吃这档倍率。
   const HERO_TRUE_BASE_SKIP_SKILLS = new Set([12]);
   const heroBaseMul = (att, level, id) => (att && att.heroTrueBase && !HERO_TRUE_BASE_SKIP_SKILLS.has(Number(id)))
     ? trueBaseMul(level) : 1;
@@ -575,7 +575,7 @@
     if (att.mods && (att.mods.mustHitAll || att.mods.firstStrikeAll)) return 0; // 塔 buff 必中
     const wMust = att.mustHitNext;
     if (wMust) return 0;
-    let d = 6 + 26 * effAgility(def) / (effAgility(def) + effAgility(att) * 1.2 + 40);
+    let d = 9 + 36 * effAgility(def) / (effAgility(def) + effAgility(att) + 20);
     const shift = skill(def, 11)
       ? (5 + 2 * (Math.min(skill(def, 11), 10) - 1) + trueVal(11, skill(def, 11))) * (1 + effect(def, 35) / 100)
       : 0;
@@ -714,7 +714,8 @@
       out.dmg = Math.round(out.dmg * (100 - pct) / 100);
     }
     const agility = def.baseStats && def.debuffs ? effAgility(def) : Math.max(0, Number(def.agility) || 0);
-    const agilityReduction = clamp((agility - RULES.agiDrFloor) / (RULES.agiDrCapAt - RULES.agiDrFloor), 0, 1) * RULES.agiDrCap;
+    const agilityReduction = def.practice || def.npcType === 'wood' ? 0
+      : Math.min(RULES.agiDrCap, Math.floor(Math.max(0, agility) / 10) / 100);
     if (agilityReduction > 0) out.dmg = Math.round(out.dmg * (1 - agilityReduction));
     if (def.mods && def.mods.takenMul) out.dmg = Math.round(out.dmg * (1 + Number(def.mods.takenMul)));
     const setTaken = setFx(def, 'takenMul');
@@ -1219,7 +1220,7 @@
         let total = 0;
         for (let i = 0; i < 4; i++) {
           const rr = { dmg: 0 };
-          applyDamage(att, def, Math.round(effPower(att) * 0.36), rr, { action: 'skill', jueDuiLock: jueDuiLock });
+          applyDamage(att, def, Math.round(effPower(att) * 0.6), rr, { action: 'skill', jueDuiLock: jueDuiLock });
           total += rr.dmg;
           if (rr.jueDui) r.jueDui = true;
           if (rr.reboundHurt) { r.reboundHurt = (r.reboundHurt || 0) + rr.reboundHurt; r.jueDui = true; }
@@ -1341,6 +1342,7 @@
         r.action = 'skill'; r.npcSkill = true;
         const sid = skillIds[0];
         const lv = att.skills[sid];
+        r.id = sid; r.level = lv;
         let raw;
         if (att.npcType === 'tl') { raw = Math.round(effPower(att) * (0.6 + Math.random() * 0.3)); r.multiHit = 2; } // 螳螂双击
         else if (att.npcType === 'xh') {
@@ -1381,6 +1383,10 @@
           if (rr.fakeDie || def.hp <= 0 || att.hp <= 0) break;
         }
         r.dmg = total;
+      if (att.npcType === 'xm' && sid === 22 && def.hp > 0 && !r.fakeDie && !r.dodge && !r.firstDodge && !r.firstHitZero) {
+        def.stun = Math.max(def.stun, 1);
+        r.stunApplied = true;
+      }
         maybeCounter(att, def, r, 'skill'); // 技能不触发反击
         pushRound(r);
         return;
@@ -1452,7 +1458,7 @@
       // 真·野球拳「有N%几率可多使用一次」= 同一手再打一次野球拳，不是追加一次任意行动。
       const forcedSkill = followup && followup.reason === 'skillAgain' ? Number(followup.skill) : 0;
       // 师父只在濒危时尝试救场，每场至多一次；无师父时不能凭空治疗。
-      if (att.skills[13] && !att.usedMaster && att.masterLevel > 0 && att.silence <= 0 &&
+      if (!att.pendingWeapon && !forcedCombo && !forcedSkill && att.skills[13] && !att.usedMaster && att.masterLevel > 0 && att.silence <= 0 &&
           att.hp <= att.maxHp * rules.masterHpRatio && chance(rules.masterChance)) {
         att.usedMaster = true;
         const heal = Math.min(att.maxHp - att.hp, healOf(att, att.masterLevel * 4));
@@ -1896,9 +1902,50 @@
       pushRound(rr);
       return true;
     }
+    function takeMainAction(actor, def, followup) {
+      const actionStart = rounds.length;
+      if (actor.npcType) { npcAction(actor, def); npcMechAfter(actor, def); }
+      else {
+        // 题面对手是玩家式 AI（无 npcType）：出手前先数 npcActs 再挂机制（玩家 mech 为空）。
+        if (actor.mech.length) { actor.npcActs = (actor.npcActs || 0) + 1; npcMechTurnStart(actor, def); }
+        playerLikeAction(actor, def, followup);
+        if (actor.mech.length) npcMechAfter(actor, def);
+        // 蚀骨：玩家每次出手叠 1 层攻击 −3%，层数记在对手 mechState.erode。
+        if (def.mech.includes('trialErode') && actor.hp > 0) {
+          const stacks = Math.min(RULES.erodeMax, def.mechState.erode + 1);
+          if (stacks > def.mechState.erode) {
+            def.mechState.erode = stacks;
+            actor.buffFlat.power -= Math.max(1, Math.round(actor.mechState.basePower * 0.03));
+          }
+        }
+      }
+      if (actor.freezePending) {
+        actor.freezePending = false;
+        const hits = rounds.slice(actionStart).filter((r) => r && r.attacker === actor.side &&
+          (r.action === 'weapon' || r.action === 'skill' || r.action === 'common') &&
+          r.noDmg !== true && !r.dodge && !r.firstDodge && !r.firstHitZero);
+        if (actor.hp > 0 && def.hp > 0 && hits.length) {
+          def.stun = Math.max(def.stun, 1);
+          const hit = hits[hits.length - 1];
+          hit.stunApplied = true;
+          hit.noteText = (hit.noteText ? hit.noteText + '·' : '') + '寒冰禁锢';
+        }
+      }
+    }
+    const deferForFakeDie = (actor, def, followup) => {
+      if (!pendingImmediate.some((x) => x.reason === 'fakeDie' && x.actor === def)) return false;
+      flushPetReactions(def, actor, pushRound);
+      if (A.hp <= 0 && godSave(A)) A.hp = 1;
+      if (B.hp <= 0 && godSave(B)) B.hp = 1;
+      if (A.hp > 0 && B.hp > 0) {
+        const resume = followup && ['combo', 'skillAgain'].includes(followup.reason) ? followup : null;
+        queueImmediate({ actor, reason: 'resumeTurn', resume });
+      }
+      return true;
+    };
     while (A.hp > 0 && B.hp > 0) {
       // 一个窗口 60 手；打满先补装死协战（可能改血量比例），再试涅槃加时，成功就手数归零。
-      if (actions >= actionCap) {
+      if (actions >= actionCap && !(pendingImmediate[0] && ['fakeDie','resumeTurn'].includes(pendingImmediate[0].reason))) {
         flushPetReactions(A, B, pushRound);
         flushPetReactions(B, A, pushRound);
         if (A.hp <= 0 || B.hp <= 0) break;
@@ -1943,6 +1990,12 @@
           if (actor === lastApActor) apRun++;
           else { lastApActor = actor; apRun = 1; }
         }
+      }
+      if (followup && followup.reason === 'resumeTurn') {
+        takeMainAction(actor, actor === A ? B : A, followup.resume || followup);
+        if (A.hp <= 0 && godSave(A)) A.hp = 1;
+        if (B.hp <= 0 && godSave(B)) B.hp = 1;
+        continue;
       }
       actions++;
       actor.turnId = Number(actor.turnId || 0) + 1;
@@ -2015,7 +2068,9 @@
       if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); tickRestrictions(actor); continue; }
 
       // 幻兽协战：每回合最多一只、不占行动次数，之后照常走本回合出手。
+      if (deferForFakeDie(actor, def, followup)) { tickRestrictions(actor); continue; }
       if (petAssist(actor, def, pushRound)) {
+        if (deferForFakeDie(actor, def, followup)) { tickRestrictions(actor); continue; }
         if (A.hp <= 0 || B.hp <= 0) {
           if (A.hp <= 0 && godSave(A)) A.hp = 1;
           if (B.hp <= 0 && godSave(B)) B.hp = 1;
@@ -2023,34 +2078,7 @@
         }
       }
 
-      const actionStart = rounds.length;
-      if (actor.npcType) { npcAction(actor, def); npcMechAfter(actor, def); }
-      else {
-        // 题面对手是玩家式 AI（无 npcType）：出手前先数 npcActs 再挂机制（玩家 mech 为空）。
-        if (actor.mech.length) { actor.npcActs = (actor.npcActs || 0) + 1; npcMechTurnStart(actor, def); }
-        playerLikeAction(actor, def, followup);
-        if (actor.mech.length) npcMechAfter(actor, def);
-        // 蚀骨：玩家每次出手叠 1 层攻击 −3%，层数记在对手 mechState.erode。
-        if (def.mech.includes('trialErode') && actor.hp > 0) {
-          const stacks = Math.min(RULES.erodeMax, def.mechState.erode + 1);
-          if (stacks > def.mechState.erode) {
-            def.mechState.erode = stacks;
-            actor.buffFlat.power -= Math.max(1, Math.round(actor.mechState.basePower * 0.03));
-          }
-        }
-      }
-      if (actor.freezePending) {
-        actor.freezePending = false;
-        const hits = rounds.slice(actionStart).filter((r) => r && r.attacker === actor.side &&
-          (r.action === 'weapon' || r.action === 'skill' || r.action === 'common') &&
-          r.noDmg !== true && !r.dodge && !r.firstDodge && !r.firstHitZero);
-        if (actor.hp > 0 && def.hp > 0 && hits.length) {
-          def.stun = Math.max(def.stun, 1);
-          const hit = hits[hits.length - 1];
-          hit.stunApplied = true;
-          hit.noteText = (hit.noteText ? hit.noteText + '·' : '') + '寒冰禁锢';
-        }
-      }
+      takeMainAction(actor, def, followup);
       tickRestrictions(actor);
       // 无敌兜底：吸血/自伤/反伤等旁路也不会把玩家打死。
       if (A.hp <= 0 && godSave(A)) A.hp = 1;

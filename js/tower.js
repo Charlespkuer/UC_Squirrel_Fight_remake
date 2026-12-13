@@ -23,6 +23,10 @@
   const ENEMY_MAXHP_DOWN_CAP = 0.6;
   const HERO_EARLY_FOE_MUL = 0.90;
   const HERO_EARLY_FOE_LAST_LAYER = 5;
+
+  // 铸币修炼收益：必定 +1~3 级，升 1/2/3 级权重 3/2/1（均匀表即等价概率）。
+  const COIN_TRAIN_LEVEL_TABLE = Object.freeze([1, 1, 1, 2, 2, 3]);
+
   const ENDLESS_EARLY_FOE_MUL = 0.95;
   const ENDLESS_EARLY_FOE_LAST_LAYER = 5;
 
@@ -1248,10 +1252,12 @@
       reason: reason || 'abandon', settled: false, complete, ruleset: isHeroRun(run) ? 'hero' : 'default',
       incompleteFields: complete ? [] : ['enemiesDefeated', 'layersCleared', 'trialCoinsEarned', 'mintEarned', 'buffs', 'achievements'],
       score: Math.max(0, Math.floor(Number(run.score) || 0)), layer: pv.layer,
+      coinsSpent: run.coinsSpentComplete === true ? Math.max(0, Math.floor(Number(run.coinsSpent) || 0)) : null,
       bestLayer: Math.max(0, Math.floor(Number(run.bestLayer) || 0)),
       enemiesDefeated: metric('enemiesDefeated'), layersCleared: metric('layersCleared'),
       trialCoinsEarned: metric('trialCoinsEarned'), mintEarned: metric('mintEarned'),
       trialCoinsLeft: pv.coins, mintLeft: pv.mint, tickets: pv.total, layerTickets: pv.layerTickets,
+      scoreBefore: pv.scoreBefore, scoreTotal: pv.scoreTotal, scoreTickets: pv.scoreTickets,
       bonusTickets: pv.bonusTickets, rawTickets: pv.rawTickets, capped: pv.capped,
       weekTickets: pv.weekTickets, weekCap: pv.weekCap, weekLeft: pv.weekLeft,
       mintConverted: pv.mintConverted, mintForfeited: pv.mintForfeited, mintTicketCap: pv.mintCap,
@@ -1972,7 +1978,8 @@
       eventRegen: [],
       retryToken: 0, retrySnap: null,
       achievements: [], scoreLog: [], statPeaks: {}, pendingToasts: [], pendingAchievements: [],
-      deathSaves: 0, reviveCount: 0, reviveTierPaid: 0,
+      deathSaves: 0, reviveCount: 0, reviveTierPaid: 0, coinsSpent: 0, coinsSpentComplete: true,
+
       fragileAliveFull: 1 };
     run.runStats = createRunStats(run, true);
     /* 第一场**之前**也要能正常显示血量。
@@ -2019,7 +2026,7 @@
     run.hero.log = (run.hero.log || []).concat([String(text)]).slice(-20);
     run.baseMaxHp = heroBaseHp(run);
   }
-  /** 非战斗期「铸币修炼」：花 1 枚铸币，把选定武技随机提升 3~5 个小级。
+  /** 非战斗期「铸币修炼」：花 1 枚铸币，把选定武技随机提升 1~3 个小级。
    *  只改 run.hero，不写账号；封顶真5；技能 6「装死」不可升级，技能 13 不在可学习池。 */
   function coinTrainHero(ref) {
     const e = endless(), run = e.run;
@@ -2031,7 +2038,8 @@
     if (!item) return { ok: false, msg: '勇者尚未掌握这个武技。' };
     if (item.level >= 15) return { ok: false, msg: '该武技已达到真5上限。' };
     if (item.kind === 'skill' && [6, 13].includes(item.id)) return { ok: false, msg: '该技能不能升级。' };
-    const gain = 3 + Math.floor(Math.random() * 3);       // 3 / 4 / 5 个小级
+    // CONTRACT: 等级分布唯一真值；改表必须同步 js/classic-ui.js 与 js/ssfight/ui-status.js 的「+1~3 级」文案及 tools/test-tower-hero.cjs 断言。
+    const gain = COIN_TRAIN_LEVEL_TABLE[Math.floor(Math.random() * COIN_TRAIN_LEVEL_TABLE.length)];
     if (!freeCoinSpend()) run.retryToken = tokens - 1;
     const out = TowerHero.addLevels(run.hero, item.ref, gain);
     if (!out.ok) {
@@ -3501,18 +3509,19 @@
     const bestLayer = Math.max(0, Math.floor(Number(run && run.bestLayer) || 0));
     const mint = Math.max(0, Math.floor(Number(run && run.retryToken) || 0));
     const tr = window.TowerRewards || null;
-    const calc = tr && typeof tr.compute === 'function' ? tr.compute(bestLayer, mint) : {
-      bestLayer, mintCount: mint, layerTickets: Math.floor(bestLayer / 10),
-      mintBonus: mint > 10 ? 1 : 0, raw: Math.floor(bestLayer / 10) + (mint > 10 ? 1 : 0),
-    };
     const week = ticketWeekState();
-    const total = Math.min(calc.raw, week.left);
+    const score = Math.max(0, Math.floor(Number(run && run.score) || 0));
+    const calc = tr ? tr.settle({ week: week.week, box: S().towerWeek, layer: bestLayer, mint, score }).result
+      : { scoreTickets: 0, scoreBefore: 0, scoreTotal: 0, granted: 0, mintBonus: 0, claimable: 0, capped: false };
+    const total = calc.granted;
     return {
-      layer, bestLayer: calc.bestLayer, layerTickets: calc.layerTickets,
+      // 结算明细包含往期因额度不足而未兑的积分，进度动画只计本局跨过的千分档。
+      layer, bestLayer, layerTickets: Math.max(0, calc.claimable - calc.mintBonus), scoreTickets: calc.scoreTickets,
+      scoreBefore: calc.scoreBefore, scoreTotal: calc.scoreTotal,
       mint, mintCap: 0, mintConverted: 0, mintForfeited: 0,
       coins: Math.max(0, Math.floor(Number(run && run.coins) || 0)),
-      bonusTickets: calc.mintBonus, rawTickets: calc.raw, total,
-      capped: total < calc.raw, week: week.week,
+      bonusTickets: calc.mintBonus, rawTickets: calc.claimable, total,
+      capped: calc.capped, week: week.week,
       weekTickets: week.used, weekCap: week.cap, weekLeft: week.left,
     };
   }
@@ -3526,7 +3535,7 @@
     const tr = window.TowerRewards || null;
     if (tr && typeof tr.settle === 'function') {
       const settled = tr.settle({ week: pv.week, box: S().towerWeek, layer: pv.bestLayer,
-        mint: pv.mint, runId: run.runStats && run.runStats.id });
+        mint: pv.mint, score: run.score || 0, runId: run.runStats && run.runStats.id });
       S().towerWeek = settled.box;
       gain = settled.result.duplicate ? 0 : settled.result.granted;
       out.duplicate = settled.result.duplicate === true;
@@ -3553,6 +3562,9 @@
     out.mintTicketCap = mintCap;
     if (out.summary) {
       out.summary.tickets = gain;
+      out.summary.scoreBefore = pv.scoreBefore;
+      out.summary.scoreTotal = pv.scoreTotal;
+      out.summary.scoreTickets = pv.scoreTickets;
       out.summary.capped = pv.capped;
       out.summary.weekTickets = out.weekUsed == null ? pv.weekTickets + gain : out.weekUsed;
       out.summary.weekLeft = out.weekLeft == null ? Math.max(0, pv.weekLeft - gain) : out.weekLeft;
@@ -5480,6 +5492,22 @@
     save();
     return { ok: true, id: b.id, uid: b.uid, on: b.on };
   }
+
+  function toggleAllLimited(on) {
+    const run = endless().run;
+    if (!run) return { ok: false };
+    const rows = (run.limited || []).filter((b) => b && D().BUFF_BY_ID[b.id] && !isBrandBuff(D().BUFF_BY_ID[b.id]));
+    const want = on === undefined ? rows.some((b) => b.on === false) : !!on;
+    let skipped = 0;
+    for (const b of rows) {
+      if (D().isBladeId(b.id) && (run.bladeSacrificePending || (!want && b.forced === true))) { skipped++; continue; }
+      b.on = want;
+    }
+    save();
+    return { ok: true, on: want, skipped };
+  }
+
+
   const PICKABLE_DEFENSE = [16, 7];
   const isPickableDefense = (id) => PICKABLE_DEFENSE.indexOf(Number(id)) >= 0;
   const PICKABLE_COSMOS = 14;
@@ -5518,16 +5546,15 @@
     if (t === '主动') return true;
     return isPickableDefense(Number(id)) || isPickableCosmos(Number(id));
   }
-  function pickCandidates(kind) {
-    const run = endless().run;
+  function rollPickCandidates(run, kind) {
     if (!run) return [];
     if (kind === 'permBuff') {
       const inscriptionId = activeInscriptionId('permBuff', run) || 'C37';
       const pool = (run.permanent || [])
+        .filter((b) => b && inscriptionEligible(b, run, inscriptionId))
         .map((b) => ({ id: b.id, uid: b.uid, buff: D().BUFF_BY_ID[b.id], stacks: b.stacks || 1, free: rowFreeOf(b),
           enchMul: rowEnchMulOf(b), enchants: rowEnchantsOf(b).slice() }))
-        .filter((x) => x.buff && !D().hasTag(x.buff, 'hidden'))
-        .filter((x) => inscriptionEligible((run.permanent || []).find((r) => r && Number(r.uid) === Number(x.uid)), run, inscriptionId));
+        .filter((x) => x.buff && !D().hasTag(x.buff, 'hidden'));
       for (let i = pool.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
@@ -5593,7 +5620,21 @@
     }
     return pool.slice(0, 3);
   }
-  /** 落地选取：武器记 weaponBoost[id]，技能记 skillBoost[id]（本局有效）。 */
+
+  function pickCandidates(kind) {
+    const run = endless().run;
+    if (!run) return [];
+    let pending = run.pendingPick && run.pendingPick.kind === kind ? run.pendingPick : null;
+    if (!pending && ['permBuff', 'brandBuff', 'limitedBuff'].indexOf(kind) >= 0) {
+      pending = (Array.isArray(run.deferredPicks) ? run.deferredPicks : []).find((x) => x && x.kind === kind) || null;
+    }
+    if (pending && Array.isArray(pending.candidates)) return pending.candidates;
+    const candidates = rollPickCandidates(run, kind);
+    // 同一次领取只发一付候选；退出重进与读档都不得重新随机。
+    if (pending) { pending.candidates = candidates; save(); }
+    return candidates;
+  }
+
   function applyPickBuff(kind, id) {
     const run = endless().run;
     if (!run) return { ok: false, msg: '当前没有无尽塔对局。' };
@@ -6154,12 +6195,12 @@
     }
     const price = shopPriceOf(buff, slot);
     if (!freeCoinSpend() && run.coins < price) return { ok: false, msg: '试炼币不足。' };
-    if (!freeCoinSpend()) run.coins -= price;
+    if (!freeCoinSpend()) { run.coins -= price; run.coinsSpent = (run.coinsSpent || 0) + price; }
     slot.sold = true;
     const res = addBuff(run, slot.id, replaceId, opts);
     if (!res || !res.ok) {
-      if (!freeCoinSpend()) run.coins += price;      // 免费模式下本来就没扣，不能退
-      slot.sold = false;                             // 失败要放回货架，别把货吞掉
+      if (!freeCoinSpend()) { run.coins += price; run.coinsSpent = Math.max(0, (Number(run.coinsSpent) || 0) - price); }
+      slot.sold = false;
       save();
       return { ok: false, msg: (res && res.msg) || '这件增益现在买不了。' };
     }
@@ -6184,7 +6225,8 @@
     if (run.shop.retrySold) return { ok: false, msg: '这家店已经买过了。' };
     const price = D().SHOP.retryPrice;
     if (!freeCoinSpend() && run.coins < price) return { ok: false, msg: '试炼币不足。' };
-    if (!freeCoinSpend()) run.coins -= price;
+    if (!freeCoinSpend()) { run.coins -= price; run.coinsSpent = (run.coinsSpent || 0) + price; }
+
     const spend = addShopSpend(run, price);
     run.shop.retrySold = true;
     run.retryToken = Math.max(0, Number(run.retryToken) || 0) + 1;
@@ -6204,8 +6246,8 @@
     let spend = null;
     if (!free) {
       if (!freeCoinSpend() && run.coins < price) return { ok: false, msg: '试炼币不足（本次刷新需要 ' + price + ' 币）。' };
-      if (!freeCoinSpend()) run.coins -= price;
-      spend = addShopSpend(run, price, { excludeC58: true }); // 刷新只算 C36 / 巡逻收缴；C58 不计
+      if (!freeCoinSpend()) { run.coins -= price; run.coinsSpent = (run.coinsSpent || 0) + price; }
+      spend = addShopSpend(run, price, { excludeC58: true });
     }
     shop.rerollFree = false;
     shop.rerollCount = (Number(shop.rerollCount) || 0) + 1;
@@ -6684,16 +6726,16 @@
     const run = endless().run;
     if (!run) return null;
     const pv = previewSettleTickets(run);
-    const step = Math.max(1, Number(window.TowerRewards && window.TowerRewards.LAYERS_PER_TICKET) || 10);
+    const step = Math.max(1, Number(window.TowerRewards && window.TowerRewards.POINTS_PER_TICKET) || 1000);
     return { layer: run.layer, score: run.score, coins: pv.coins, retryToken: pv.mint,
       ticketsNow: pv.total, ticketsNowTotal: pv.total,
       ticketsNext: Math.min(pv.rawTickets + 1, pv.weekLeft),
-      nextCheckpoint: (Math.floor(pv.bestLayer / step) + 1) * step,
-      bestLayer: pv.bestLayer, layerTickets: pv.layerTickets,
+      nextCheckpoint: (Math.floor(pv.scoreTotal / step) + 1) * step,
+      bestLayer: pv.bestLayer, layerTickets: pv.layerTickets, scoreTotal: pv.scoreTotal,
       mintBonus: pv.bonusTickets, rawTickets: pv.rawTickets, total: pv.total,
       capped: pv.capped, weekTickets: pv.weekTickets, weekCap: pv.weekCap, weekLeft: pv.weekLeft };
   }
-  /** 结算离场：抽奖卷入包（含剩余试炼币 1:1 折现），分数入账，本局结束。 */
+  /** 结算离场：抽奖卷入包（按累计积分和铸币奖励），分数入账，本局结束。 */
   function settleEndless() {
     const e = endless(), run = e.run;
     if (!run || run.phase !== 'checkpoint') return { ok: false };
@@ -7528,7 +7570,7 @@
      * ⚠ 界面是**不带参数**调的，所以这里必须补上「默认取当前无尽塔对局」——
      * 直接导出裸函数的话，无参调用会拿到一个空 run（layer 1 / 0 张），弹窗就全错了。 */
     previewSettleTickets: (run) => previewSettleTickets(run || endless().run),
-    pickChoice, toggleLimited, addBuff, applyInstant, openRestShop,
+    pickChoice, toggleLimited, toggleAllLimited, addBuff, applyInstant, openRestShop,
     shopState, buyShopSlot, buyRetryToken, buyShopHeal, rerollShop, sellBuff, closeShop, giveUp, claimShopEnterCoins,
     /* 铸币商店（战后 5% 随机小店）：买一件 / 免费交换一件 / 免费刷新一次 / 直接走人。 */
     buyMintSlot, swapMintBuff, rerollMintShop, leaveMintShop,

@@ -558,12 +558,7 @@
     return rows ? rows.map(([pid, count]) => ({ id: pid, count })) : null;
   }
 
-  /* 属性碎片（原版 id 66；复刻沿用 id 51 这个已占用的存档槽，避免旧档迁移）。
-   * 原版 `propsArray` 的 66 是「10 个属性碎片合出随机属性永久丸」，但用户 2026-10 口径
-   * 明确**不要属性永久增加**，改为随机合成 10/11/12 的力量/敏捷/速度转化丸
-   *（10 个 + 50 金松果）。天梯赛战斗里会飘出这块黄色三角「?」碎片。
-   * 图标 images/ui/icons/prop/prop-51.png 按 references/new/微信图片_20260924010916_259_2.jpg
-   * 的黄色三角 + 「?」重画；同样只在 gamedata 里补行，GameDict.js 保持与 APK 逐字节一致。 */
+  // 属性碎片沿用存档 id 51；合成的是转化丸而非永久属性丸。
   const CONVERT_SHARD_ID = 51;
   const CONVERT_SHARD_NAME = '属性碎片';
   const CONVERT_SHARD_COST = 10;

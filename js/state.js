@@ -1385,6 +1385,9 @@
   const TRIBUTE_EXP_MIN = 0.05, TRIBUTE_EXP_MAX = 0.15;
   const TRIBUTE_GOLD_MIN = 0.05, TRIBUTE_GOLD_MAX = 0.25;
   const TRIBUTE_LEVEL_SUM_FULL = 270;
+  // 本地日供同时受每位徒弟和全部徒弟的每日上限约束。
+  const TRIBUTE_DAILY_EXP_CAP = 800, TRIBUTE_DAILY_GOLD_CAP = 300;
+  const TRIBUTE_TOTAL_EXP_CAP = 1500, TRIBUTE_TOTAL_GOLD_CAP = 600;
   function apprenticeLevelSum(list) {
     return (Array.isArray(list) ? list : []).reduce((sum, p) => sum + Math.max(1, integer(p && p.level, 1)), 0);
   }
@@ -1409,16 +1412,19 @@
     const totalExp = Math.floor(mine.exp * expRatio), totalGold = Math.floor(mine.gold * goldRatio);
     const weightSum = sum || 1;                              // 全部徒弟等级之和（为 0 时兜底 1）
     const shares = [];
-    let acc = 0, prevExp = 0, prevGold = 0;
+    let acc = 0, prevExp = 0, prevGold = 0, paidExp = 0, paidGold = 0;
     rows.forEach((p, i) => {
       acc += Math.max(1, integer(p && p.level, 1)) / weightSum;
       const last = i === rows.length - 1;
       const cumExp = last ? totalExp : Math.round(totalExp * acc);
       const cumGold = last ? totalGold : Math.round(totalGold * acc);
-      shares.push({ exp: Math.max(0, cumExp - prevExp), gold: Math.max(0, cumGold - prevGold) });
+      const exp = Math.min(TRIBUTE_DAILY_EXP_CAP, TRIBUTE_TOTAL_EXP_CAP - paidExp, Math.max(0, cumExp - prevExp));
+      const gold = Math.min(TRIBUTE_DAILY_GOLD_CAP, TRIBUTE_TOTAL_GOLD_CAP - paidGold, Math.max(0, cumGold - prevGold));
+      shares.push({ exp, gold });
+      paidExp += exp; paidGold += gold;
       prevExp = cumExp; prevGold = cumGold;
     });
-    return { date, mine, ratio, expRatio, goldRatio, totalExp, totalGold, shares };
+    return { date, mine, ratio, expRatio, goldRatio, totalExp: paidExp, totalGold: paidGold, shares };
   }
   function apprenticeDailyStatus(apprentice) {
     const p = object(apprentice) ? apprentice : null, today = localDate();
@@ -4190,7 +4196,7 @@
     for (const id of Object.keys(EXP_PILL)) if (S.propsStates[id] > 0) pct += EXP_PILL[id] * 100;
     return pct;
   }
-  /** 给一段经验套上经验丸加成并结算（竞技场等也能吃到）。 */
+
   function gainExpWithBoost(amount) {
     const boosted = Math.round(Number(amount || 0) * (1 + expBoostPct() / 100));
     return { exp: boosted, ups: gainExp(boosted) };
@@ -4837,7 +4843,7 @@
   const AI_TOOL_MIN_TRUE_LEVEL = 11;
   function aiToolMinLevel(level) {
     const lv = Math.max(1, Math.floor(Number(level) || 0));
-    return Math.max(1, Math.min(AI_TOOL_MIN_TRUE_LEVEL, Math.floor((lv - 2) / 8)));
+    return Math.max(1, Math.min(AI_TOOL_MIN_TRUE_LEVEL, Math.floor((lv - 2) / 8) + (lv > 40 ? 1 : 0)));
   }
 
   /* ---------- 随机对手装备的**档位下限 / 全套门槛**（2026-10 用户口径） ----------
@@ -4847,7 +4853,7 @@
   function aiGearMinLevel(level) {
     const lv = Math.max(1, Math.floor(Number(level) || 0));
     if (lv >= 60) return 25;
-    if (lv >= 40) return 20;
+    if (lv > 40) return 25;
     return 0;
   }
 
@@ -5849,15 +5855,15 @@
   const RANK_BOT_BASE_SCORE = 300;
   const RANK_BOT_FLOOR = 50;
   const RANK_BOT_PER_LEVEL = 3;
-  const RANK_DAILY_LIMIT = 30;
+  const RANK_DAILY_LIMIT = Infinity;
   const RANK_FREE_PLAYS = 10;
-  const RANK_PAID_COST = 5;
+  const RANK_PAID_COST = 10;
   const RANK_LATE_FROM = 20;
-  const RANK_LATE_COST = 10;
+  const RANK_LATE_COST = 20;
   function rankFeeAt(played) {
     const n = Math.max(0, Math.floor(Number(played) || 0));
     if (n >= RANK_DAILY_LIMIT || n < RANK_FREE_PLAYS) return 0;
-    return n >= RANK_LATE_FROM ? RANK_LATE_COST : RANK_PAID_COST;
+    return Math.min(40, Math.floor(n / 10) * RANK_PAID_COST);
   }
   const RANK_BOT_NAMES = Object.freeze([
     '松果见习生', '橡子巡逻员', '树洞守卫', '月光拾荒者', '雾林邮差', '坚果学徒',
@@ -6243,6 +6249,7 @@
     GEM_SOCKET_COST,
     gainExp, consumeEnergy, tickPropStates, fightReward, revengeReward, markRevenged, revengeInfo, noteRevenge, REVENGE_EXP_RATIO, expBoostPct, gainExpWithBoost,
     apprenticeTributeExpRatio, apprenticeTributeGoldRatio, TRIBUTE_EXP_MIN, TRIBUTE_EXP_MAX, TRIBUTE_GOLD_MIN, TRIBUTE_GOLD_MAX,
+    TRIBUTE_DAILY_EXP_CAP, TRIBUTE_DAILY_GOLD_CAP, TRIBUTE_TOTAL_EXP_CAP, TRIBUTE_TOTAL_GOLD_CAP,
     apprenticeCap, learnSkill, setMaster, clearMaster, addPrentice, removePrentice,
     /* 村庄建筑（祭坛 / 神迹 / 幻兽牧场）：等级 / 升级 / 当日状态 / 神迹属性点。 */
     BUILDING_UP_INFO, BUILDING_MAX_LEVEL, BUILDING_KEYS, BUILDING_IDS, BUILDING_LABEL,

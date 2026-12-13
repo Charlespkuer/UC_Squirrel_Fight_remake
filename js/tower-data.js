@@ -498,11 +498,11 @@
     permanentPriceMul: 1.1,
     sellBackLimited: 0.3,
     retryPrice: 50,                // 铸币（内部字段 retryToken / retryPrice）：失败后回滚到本场开始前
-    rerollPrice: 10,               // 第一次付费刷新的价格（之后每次 +rerollGrowth）
-    rerollGrowth: 10,              // 涨价步长：10 → 20 → 30 → 40 → 50 → 60 → 70
-    rerollMax: 70,                 // 第一段封顶价（爬到这里之后进入「档位」节奏）
-    /* 2026-10 用户口径：**越过 70 之后不再封顶** —— 70 档刷新 10 次 → 80，80 档 10 次 → 90，以此类推。
-     * 也就是「每 plateau 次涨价一个 growth」。质量（稀有度倾斜）仍在 rerollTiltCap=50 那档封顶。 */
+    rerollPrice: 10,
+    rerollGrowth: 10,
+    rerollMax: 70,
+    rerollPriceCeiling: 100,
+
     rerollPlateau: 10,
     /* 稀有度倾斜的封顶档（2026-10 新增）：**付超过 50 币也不会再提高下一页的稀有度** ——
      * 时来运转（E12）的提速同样受这条限制：它让钱更值钱，但买不到超过 50 的那一档。 */
@@ -585,10 +585,8 @@
     return 0;
   }
 
-  /**
-   * 第 count 次付（含免费那次）的刷新价：
-   *   · 到 70 之后进入**档位节奏**：70 用 plateau(10) 次 → 80 用 10 次 → 90 用 10 次 → …（无上限）
-   */
+  // 第 count 次付（含免费那次）的刷新价：
+  // · 到 70 后每个档位持续 plateau(10) 次，最高 100 币。
   function rerollPriceAt(count) {
     const n = Math.max(0, Math.floor(Number(count) || 0));
     if (n <= 0) return 0;                                   // 首次免费
@@ -599,12 +597,11 @@
     if (!max || raw <= max) return Math.round(raw);         // 还没爬到第一段封顶
     const plateau = Math.max(1, Math.floor(Number(SHOP.rerollPlateau) || 10));
     const firstMaxed = Math.max(1, Math.round((max - base) / step) + 1);
-    const over = n - firstMaxed;                            // 0 起：70 档里的第 over+1 次
-    return Math.round(max + step * Math.floor(over / plateau));
+    const over = n - firstMaxed;
+    return Math.min(SHOP.rerollPriceCeiling, Math.round(max + step * Math.floor(over / plateau)));
   }
   function rerollPriceCapped(count) {
-    void count;
-    return false;
+    return rerollPriceAt(count) >= SHOP.rerollPriceCeiling;
   }
   /** 刷新**收益**（稀有度倾斜）是否已经封顶：付到 rerollTiltCap 那一档之后期望不再变好。 */
   function rerollQualityCapped(count) {

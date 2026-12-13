@@ -444,6 +444,29 @@ record('安装包 / APK 必须把版本号带进去（注入 __SSDZ_VERSION + �
     'classic-ui 要优先读注入的版本号，而不是只看 VERSION_FALLBACK');
 });
 
+record('打包快照排除开发素材并检测同大小图片更新', () => {
+  const os = require('node:os'), cp = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssdz-snapshot-'));
+  try {
+    for (const name of ['tools', 'scripts', 'images/ssfight/ui/bitmap']) fs.mkdirSync(path.join(dir, name), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'tools/build-tauri-app.cjs'), path.join(dir, 'tools/build-tauri-app.cjs'));
+    fs.writeFileSync(path.join(dir, 'index.html'), '<head></head>');
+    fs.writeFileSync(path.join(dir, 'scripts/version.json'), '{"version":"1.0.0"}');
+    const img = path.join(dir, 'images/ssfight/ui/bitmap/3159_0.hd.jpg');
+    fs.writeFileSync(img, 'aaaa');
+    fs.writeFileSync(path.join(dir, 'images/ssfight/ui/bitmap/7691_0.hd.jpg'), 'aaaa');
+    fs.writeFileSync(path.join(dir, 'images/ssfight/ui/tags-fight.json'), '{}');
+    const run = (...args) => cp.spawnSync(process.execPath, [path.join(dir, 'tools/build-tauri-app.cjs'), ...args]);
+    assert.equal(run('--web').status, 0);
+    assert.ok(fs.existsSync(path.join(dir, 'src-tauri/web/images/ssfight/ui/bitmap/3159_0.hd.jpg')));
+    assert.ok(!fs.existsSync(path.join(dir, 'src-tauri/web/images/ssfight/ui/bitmap/7691_0.hd.jpg')));
+    assert.ok(!fs.existsSync(path.join(dir, 'src-tauri/web/images/ssfight/ui/tags-fight.json')));
+    assert.equal(run('--web', '--check').status, 0);
+    fs.writeFileSync(img, 'bbbb');
+    assert.notEqual(run('--web', '--check').status, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
 record('安卓快速连点：换页后的第二下不再落到新页面（touch-action / 兜底作废 / 换页锁）', () => {
   const html = fs.readFileSync(path.join(ROOT, 'scripts', 'index.html'), 'utf8');
   assert.match(html, /@supports not \(-webkit-touch-callout: none\)[\s\S]{0,260}#app, #app \* \{ touch-action: manipulation; \}/,

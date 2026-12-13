@@ -851,6 +851,123 @@
   const COMEBACK_ACTS = { 1: { sym: 6521 }, 2: { sym: 6522 }, 3: { sym: 6523 } };
   const HUD_STOP = 8;                          // `7703` 血条：第 8 帧 `stop(); showFightInfo(this)`
   /** 相邻两拍之间的呼吸（现代播放器 `battle.js` 每回合收尾 `await wait(170)`）。 */
+  const DODGE_TEXT_SYM = '6431';
+  const DODGE_TEXT_POSE = [
+    { y: 4.75, opacity: 0.140625 },
+    { y: -17.75, opacity: 0.5703125 },
+    { y: -40.25, opacity: 1 },
+  ];
+  async function playNpcDodgeEffect(holder) {
+    const clip = holder && holder.attachChild ? holder.attachChild(DODGE_TEXT_SYM, 1, 'npcDodge') : null;
+    if (!clip) return;
+    await playClip(clip, { onFrame: (n) => {
+      const pose = DODGE_TEXT_POSE[Math.min(DODGE_TEXT_POSE.length - 1, n - 1)];
+      if (clip.setExtraTransform) clip.setExtraTransform('matrix(1.66,0,0,1.66,' + (138.2 - n * 2.45) + ',' + pose.y + ')');
+      if (clip.g && clip.g.style) clip.g.style.opacity = String(pose.opacity);
+    } });
+    await wait(200);
+    if (clip.destroy) clip.destroy();
+    else if (clip.g && clip.g.parentNode) clip.g.parentNode.removeChild(clip.g);
+  }
+  // 幻兽「整蛊专家」封住的武器/技能：把原版库元件里的那张武技卡挂出来。
+  // 卡面元件按武器/技能 id 查 `weapon-skill-icons.json`，实际图标在 tags-wsicon。
+  let sealIcons = null;
+  async function loadSealIcons() {
+    if (sealIcons) return sealIcons;
+    try {
+      await Promise.all([
+        SfRender.loadExtra('tags-wsicon.json'),
+        SfRender.loadExtra('tags-classic-additions.json').catch(() => null),
+      ]);
+      sealIcons = (await SfRender.loadTable('weapon-skill-icons.json')) || {};
+    } catch (e) {
+      if (window.__errs) window.__errs.push('[SfFight] seal icons: ' + (e && e.message));
+      return null;
+    }
+    return sealIcons;
+  }
+  function sealIconOf(seal) {
+    if (!seal || !sealIcons) return null;
+    const kind = seal.kind === 'weapon' ? 'weapon' : 'skill';
+    const row = sealIcons[kind] && sealIcons[kind][Number(seal.id)];
+    return row && row.id ? row : null;
+  }
+  // 卡面晚到不能把整场战斗卡住；超时就放弃这一张，后台请求继续跑。
+  function waitSealIcons(ms, signal) {
+    if (sealIcons) return Promise.resolve(sealIcons);
+    const wait = [
+      loadSealIcons(),
+      new Promise((resolve) => setTimeout(() => resolve(null), Math.max(0, Number(ms) || 0))),
+    ];
+    if (signal) wait.push(signal);
+    return Promise.race(wait);
+  }
+  const SEAL_CARD_HALF = 23;
+  const SEAL_CARD_SCALE = 0.95;
+  const SEAL_CARD_POS = [[70, 85], [250, 85]];
+  function showSealCard(rec, seal, side) {
+    const row = sealIconOf(seal);
+    if (!row || !rec || !rec.view) return null;
+    let clip = null;
+    try { clip = rec.view.attachChild(row.id, 1, 'seal'); } catch (e) { clip = null; }
+    if (!clip || !clip.g || !clip.setExtraTransform) return null;
+    // 卡面上的等级/名字是状态页的占位字；战斗里只保留这张“被吸走的武技”图。
+    for (const name of ['level', 'sname', 'sname1']) {
+      const field = clip.byName && clip.byName(name);
+      if (field) visible(field, false);
+    }
+    const cross = clip.attachChild('2932', 1, 'seal-mark');
+    if (cross) {
+      SfRender.stopAt(cross, 1);
+      const box = cross.g.getBBox();
+      const size = Math.max(box.width, box.height);
+      if (size > 0) {
+        const scale = 14 / size;
+        cross.setExtraTransform('translate(' + (38 - (box.x + box.width / 2) * scale) + ',' +
+          (38 - (box.y + box.height / 2) * scale) + ') scale(' + scale + ')');
+      }
+    }
+    clip.g.setAttribute('role', 'img');
+    clip.g.setAttribute('aria-label', '吸取了' + (seal.name || '武技'));
+    clip.g.style.filter = 'drop-shadow(0 0 3px rgba(196,108,255,.95)) drop-shadow(0 0 9px rgba(255,110,230,.4))';
+    const center = SEAL_CARD_POS[side === 1 ? 1 : 0];
+    const start = (window.requestAnimationFrame ? performance.now() : Date.now());
+    const draw = (now) => {
+      if (!clip || !clip.g || rec.stopped) return;
+      const t = Math.min(1, (now - start) / 280);
+      const ease = 1 - Math.pow(1 - t, 3);
+      const s = SEAL_CARD_SCALE * (0.55 + 0.45 * ease);
+      const cy = center[1] + 12 * (1 - ease);
+      clip.setExtraTransform('translate(' + (center[0] - SEAL_CARD_HALF * s).toFixed(2) + ',' +
+        (cy - SEAL_CARD_HALF * s).toFixed(2) + ') scale(' + s.toFixed(3) + ')');
+      clip.g.style.opacity = String(Math.min(1, t * 1.6));
+      if (t < 1) rec.rafs.push(raf(draw));
+    };
+    draw(start);
+    return clip;
+  }
+  function clearBattleTransients(rec) {
+    const attached = rec && rec.view && rec.view.__attached;
+    for (const clip of [...(attached || [])]) {
+      const name = clip && clip.g && clip.g.getAttribute ? clip.g.getAttribute('attach-name') : '';
+      if (name !== 'seal' && name !== 'float') continue;
+      if (clip.destroy) { try { clip.destroy(); } catch (e) {} }
+      else if (clip.g.parentNode) clip.g.parentNode.removeChild(clip.g);
+    }
+  }
+
+  function fadeSealCard(rec, clip) {
+    if (!clip || !clip.g) return;
+    const start = (window.requestAnimationFrame ? performance.now() : Date.now());
+    const draw = (now) => {
+      if (!clip || !clip.g) return;
+      const t = Math.min(1, (now - start) / 180);
+      clip.g.style.opacity = String(1 - t);
+      if (t < 1) rec.rafs.push(raf(draw));
+      else { try { clip.destroy(); } catch (e) {} }
+    };
+    rec.rafs.push(raf(draw));
+  }
   const ROUND_GAP = 170;
   const CLUB_TICK_GAP = 240;
   const backHook = (acts, hooks, key) => {
@@ -1295,11 +1412,13 @@
         const h = hooks || {};
         const dodge = !!(r && r.dodge);
         const name = npcAnimName(npcType, dodge ? 'dodge' : 'hit');
-        effect(dodge ? 'runAround' : 'hitMe');
+        const dodgeEffect = dodge ? playNpcDodgeEffect(holder) : null;
+        if (!dodge) effect('hitMe');
         let backed = false;
         const frames = Engine.anim(name) || [];
         const backAt = Math.max(1, frames.length - 1);
         await play(name, { onFrame: (n) => { if (!backed && n >= backAt) { backed = true; if (h.back) h.back(); } } });
+        if (dodgeEffect) await dodgeEffect;
         if (!backed && h.back && live && !live.skipped) h.back();
       },
       async attackBack(hooks) {
@@ -1376,10 +1495,12 @@
         const h = hooks || {};
         npcPause(api);
         if (r && r.dodge) {
+          const dodgeEffect = playNpcDodgeEffect(holder);
           npcPose(api, { dx: -24, dy: 0, rotate: -5 });
           await wait(110);
           npcPose(api, { dx: -34, dy: 0, rotate: -7 });
           await wait(120);
+          await dodgeEffect;
         } else {
           for (let i = 0; i < 4; i++) {
             npcPose(api, { dx: i % 2 ? 5 : -5, dy: i % 2 ? 1 : -1, rotate: i % 2 ? 2 : -2 });
@@ -2846,6 +2967,12 @@
     const attacker = rec.fighters[att];
     const defender = rec.fighters[def];
     if (!attacker || !defender) { applyHp(rec, r); await wait(300); return; }
+    let sealCard = null;
+    if (r.action === 'pet' && r.petSeal) {
+      if (!sealIcons) { try { await waitSealIcons(800, rec.skipSignal); } catch (e) {} }
+      sealCard = showSealCard(rec, r.petSeal, def);
+    }
+
     /* 归位已经在函数开头（所有分支共用）做过了 —— 见上面那段注释。 */
     /* ⚠ 出手这一拍原版**只按 `currentRound.specialEffectType` 给受击方拨状态图标**
      * （`MainMovie.as:6357`：1→statu 3 / 2→statu 1 / 3→statu 2），闪避与技能防御**不走这里** ——
@@ -2971,6 +3098,7 @@
     if (!defender.isDead() && def !== fakeSide) defender.idle();
     /* 两拍之间的空档：原版只隔 1 拍（14 fps ≈ 71ms），连着看就是"刚收招又出手"。
      * 按现代播放器的口径补一段呼吸（`battle.js` 每个回合收尾 `await wait(170)`）。 */
+    if (sealCard) fadeSealCard(rec, sealCard);
     await wait(ROUND_GAP);
   }
 
@@ -3076,6 +3204,7 @@
    *   三格奖励 = `c1/c2/c3`(3414) + `num/num1/num3`(4843)。
    *   写错层级不会报错，只是那一格永远停在素材里的占位串 —— 实拍就是两排「-0000」。 */
   function showResultPanel(rec, o, result, winner, loot, reward) {
+    clearBattleTransients(rec);
     const view = rec.view;
     if (!view) return;
     for (const f of rec.fighters) {

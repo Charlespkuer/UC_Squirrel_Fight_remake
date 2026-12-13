@@ -1472,10 +1472,10 @@
       return '<button type="button" class="hero-train-row" data-hero-train-ref="' + esc(it.ref) + '"' + (maxed ? ' disabled' : '') + '>' +
         '<span class="hero-train-icon">' + icon(it.kind, it.id, false, false, it.level > 10) + '</span>' +
         '<span class="hero-train-name"><b>' + esc(it.name) + '</b><em>' + heroLevelText(it.level) + ' → ' +
-          heroLevelText(Math.min(15, it.level + 3)) + '~' + heroLevelText(Math.min(15, it.level + 5)) + '</em></span>' +
-        '<span class="hero-train-cost">1 铸币<br><i>+3~5 级</i></span></button>';
+          heroLevelText(Math.min(15, it.level + 1)) + '~' + heroLevelText(Math.min(15, it.level + 3)) + '</em></span>' +
+        '<span class="hero-train-cost">1 铸币<br><i>+1~3 级</i></span></button>';
     }).join('');
-    const m = modal('铸币修炼', '<div class="hero-train-panel"><p>选择一门武技，必定提升 <b>3~5</b> 个小级（封顶真5）。' +
+    const m = modal('铸币修炼', '<div class="hero-train-panel"><p>选择一门武技，必定提升 <b>1~3</b> 个小级（封顶真5）。' +
       '当前铸币 <b class="gold-text">' + coins + '</b> 枚。</p><div class="hero-train-list">' + rows + '</div></div>',
       [{ label: '返回', cls: 'muted' }], { small: true });
     if (m && m.element) {
@@ -1969,7 +1969,18 @@
     $('[data-action="home"]',p).textContent='返回';$('[data-action="home"]',p).onclick=openStages;
     [1,2,3,4,5,6].forEach(st=>$('[data-action="star'+st+'"]',p).onclick=()=>stageConfirm(t*6+st));
   }
+  function stageRevivePrompt(stageId) {
+    if (typeof originalFightResult !== 'function') return false;
+    const run = State.stageRun(stageId);
+    if (!run || !run.needsRevive || run.revives >= 2) return false;
+    return originalFightResult({
+      kind: 'revive', title: '关卡复活',
+      text: '你在本关挑战失败。可消耗 1 个挑战书复活并继续本轮。\n剩余复活次数：' + (2 - run.revives) + '。',
+      actions: [{ label: '复活再战', run: () => stageFight(stageId) }, { label: '退出关卡', dismiss: true }],
+    });
+  }
   function stageConfirm(stageId) {
+    if (stageRevivePrompt(stageId)) return;
     const access=State.stageAccess(stageId);
     if(!access.ok){notice(access.msg);return;}
     const S=State.state(),type=GData.stageTypeOf(stageId),run=State.stageRun(stageId),idx=run?run.npcIndex:1,npc=State.npcOf(stageId,idx),reward=State.stageReward(stageId);
@@ -3369,7 +3380,10 @@
       openGears(idx<0?gearPage:Math.floor(idx/6));}}];
     /* 宝石：镶嵌免费、卸下 5 金松果。只要身上有宝石就一定给「卸下」，不依赖 orange 标记。
      * 按钮文案不带价格，费用写在详情正文的小字与镶嵌弹窗里。 */
-    if(g.gem)buttons.push({label:'卸下宝石',run:()=>{const r=State.unsocketGem(key);toast(r.msg);openGear(key);}});
+    if(g.gem)buttons.push({label:'卸下宝石',run:()=>modal('卸下宝石','<p>确定花费 5 金松果卸下宝石吗？</p>',[
+      {label:'返回',run:()=>openGear(key)},
+      {label:'确定',primary:true,run:()=>{const r=State.unsocketGem(key);toast(r.msg);openGear(key);}}
+    ],{small:true})});
     else if(socketable)buttons.push({label:'镶嵌宝石',cls:'gold',run:()=>socketGemDialog(key)});
     buttons.push({label:'出售',cls:'muted',run:()=>notice('确定以 '+(State.gearSellRange(State.gearQuality(g))[0])+'~'+(State.gearSellRange(State.gearQuality(g))[1])+' 金松果出售【'+g.name+'】吗？',[{label:'出售',run:()=>{const got=State.sellGear(key);toast('卖出【'+g.name+'】，获得 '+got+' 金松果');openGears(gearPage);}},{label:'返回',cls:'muted'}])});
     buttons.push({label:'返回',cls:'muted'});
@@ -5168,7 +5182,7 @@
     if (id === 51) lines.push('合成：属性碎片 ×10 + 50 金松果 → 随机 1 个力量/敏捷/速度转化丸');
     if ([10, 11, 12, 14].includes(id)) lines.push('金杯商店：50 金杯 + 50 金松果，积分需 180，每周限兑 2 次');
     if (id === 50) {
-      lines.push('无尽塔：每累计通过 10 层 1 张；结算时铸币超过 10 枚再 +1 张；累计额度从 2026-11-23 当周起每周 +10 张，未用完不清零');
+      lines.push('无尽塔：每累计 1000 积分 1 张；结算时铸币超过 10 枚再 +1 张；累计额度从 2026-11-23 当周起每周 +10 张，2026-12-14 起每周 +20 张，未用完不清零');
       lines.push('每日抽奖：免费次数用完后，每次优先消耗 1 张，再扣 20 金松果');
     }
     if (id === 47) lines.push('合成：天使果实种子 ×10 + 50 金松果（背包中合成）');
@@ -5224,20 +5238,20 @@
     const items = guideIds.map((id) => '<button type="button" class="help-item" data-guide="' + id + '"><span class="item-icon">' + icon('prop', id) + '</span><span>' + esc(propMap.getValue(id).name) + '</span></button>').join('');
     const topics = [
       ['挑战', '选择对手，再点「挑战他」。每场消耗 10 体力，战斗自动进行。'],
-      ['属性', '武器伤害 = 白值 × (1 + 力量/240) + 力量 × 同级白值中位数/240；徒手 = (3 + 0.55×等级) × (1 + 力量/120)。敏捷影响闪避与减伤，速度影响行动条累积；同一方最多连续行动 5 次。'],
+      ['属性', '武器伤害 = 白值 × (1 + 力量/240) + 力量 × 同级白值中位数/240；徒手 = (3 + 0.55×等级) × (1 + 力量/120)。基础闪避率为 9% + 36% × 己方敏捷 / (双方敏捷之和 + 20)，最终闪避上限 55%。每 10 点敏捷减伤 1%，上限 30%，速度影响行动条累积；同一方最多连续行动 5 次。'],
       ['成长', '战斗获得经验，升级有机会领悟武器与技能；71 级起每升 1 级获得 1 个金宝箱。'],
       ['体力', '每 5 分钟恢复 1 点，也可以在道具中使用体力药剂。'],
       ['关卡', '10 级开启，按顺序挑战。前 18 关每轮连续击败 3 名敌人，后 18 关为超级三侠；失败最多复活 2 次。带徒弟时徒弟先上阵，战败后师父免费接手同一名对手。'],
       ['竞技场', '10 级开启经验场，15 级开启碎片场与幻兽场；报名一次打两轮，冠军另得 1 金杯。45 级起每打完一轮有 3% 几率获得 1~2 级宝石。'],
       ['幻兽', '村庄「幻兽牧场」孵化、编队、喂养、进化；孵化消耗 200 孵化点。出战幻兽只提供触发式特技，不改变力/敏/速/命。'],
-      ['天梯赛', '30 级开启，胜利得金杯与积分。战斗飘出的属性碎片可拾取；10 个属性碎片 + 50 金松果可合成随机转化丸。'],
+      ['天梯赛', '30 级开启，胜利得金杯与积分。每天前 10 场免费，此后每 10 场单价增加 10 金松果，单场最多 40 金松果。战斗飘出的属性碎片可拾取；10 个属性碎片 + 50 金松果可合成随机转化丸。'],
       ['每日活动', '每天 4 条任务，完成后领取奖励；每日礼包按连续登录发 100~150 金松果和 1 个轮换道具。'],
       ['录像', '最近 50 场战斗保存在消息页，回放不消耗体力，也不会重复发奖。'],
       ['存档与设置', '自动保存。可在系统中导出、导入；iOS 可在「文件」App 中管理导出存档，也可直接粘贴存档文本。'],
       ['宝石', '45 级后通过关卡整轮、关卡战斗或打完一轮竞技场获得 1~2 级宝石。3 个同级宝石 + 10 金松果可合成高一级；镶嵌免费、卸下 5 金松果。'],
       ['套装收益（仅现代界面）', '同名装备 2/4 件各一档加成，按该套最低品质计算；经典界面没有套装收益。'],
       ['挑战塔', '逐层挑战，通关得金松果与碎片；第 20/50 层里程碑发黑卡，第 100 层给黑装自选箱。'],
-      ['无尽塔', '没有层数上限，每 100 层一轮。每累计通过 10 层得 1 张抽奖卷，结算时铸币超过 10 枚再得 1 张；累计额度每周 +10，未用完不清零。每累计 50 层 1 张黑卡，每周最多 10 张。'],
+      ['无尽塔', '没有层数上限，每 100 层一轮。每累计 1000 积分得 1 张抽奖卷，结算时铸币超过 10 枚再得 1 张；累计额度每周 +10，2026-12-14 起每周 +20，未用完不清零。每累计 50 层 1 张黑卡，每周最多 10 张。'],
     ];
     const blackHelp = State.blackGearEnabled()
       ? '<p><b>装备融合</b>：3 件同品质、未穿戴的装备可融合，费用按品质计算。产物部位从三件材料随机、优先同套；三件互不同套且互不同部位时变异率 5%，其余 2%；5 品狂战变异只出凤凰/圣熊。词条按星级继承前两条，其余从材料随机继承。</p>'
@@ -5496,7 +5510,7 @@
       updatePanelHtml,updateCheck,updateAsk,updateRun,updateFetch,updState,UPDATE_PAGE,
       /* 关卡开战 / 结算：经典挑战页（js/ssfight/ui-challenge.js）三级页的「开始战斗」直接调这两个，
        * 不必绕 UI.runAction('stages')（那样会先弹复刻的「请选择难度」，与刚点过的原版难度页重复）。 */
-      stageFight, stageConfirm, stageTypeAvailable, towerEntryHtml},
+      stageFight, stageConfirm, stageRevivePrompt, stageTypeAvailable, towerEntryHtml},
     weaponIcon:(id,size)=>'<img class="icon" width="'+(size||56)+'" height="'+(size||56)+'" src="'+atlasIcon('weapon',id)+'">',
     skillIcon:(id,size)=>'<img class="icon" width="'+(size||56)+'" height="'+(size||56)+'" src="'+atlasIcon('skill',id)+'">',
     propIcon:(id,size)=>'<img class="icon" width="'+(size||56)+'" height="'+(size||56)+'" src="'+atlasIcon('prop',id)+'">'};

@@ -497,13 +497,13 @@
     State.rankSyncWeek();
     const board = State.rankBoard();
     const box = el('div');
-    const dailyLimit = State.RANK_DAILY_LIMIT || 30;
+    const dailyLimit = State.RANK_DAILY_LIMIT;
     const played = Math.max(0, Number(S.joinRankCount) || 0);
     const nextFee = State.rankFeeAt(played);
     box.innerHTML = '<p class="panel-desc">赛区 <b>' + (board.label || '—') +
       '</b>　当前积分 <b>' + Math.max(0, Math.round(Number(S.integral) || 0)) +
       '</b>　赛区排名 <b>' + (board.me.rank > 0 ? board.me.rank : '-') +
-      '</b>，今日已参赛 ' + played + ' / ' + dailyLimit + ' 场（本场' +
+      '</b>，今日已参赛 ' + played + ' 场（本场' +
       (nextFee > 0 ? '消耗 ' + nextFee + ' 金松果' : '免费') +
       '）。积分每周一 0 点减半；赛区前 30 名且超过至少一个人机可领 50 金杯。</p>';
     const row = el('div', 'btn-row');

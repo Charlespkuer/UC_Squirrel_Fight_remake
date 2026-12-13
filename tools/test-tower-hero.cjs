@@ -295,7 +295,7 @@ test('勇者专属货品真实扣费生效，剧情之剑唯一且在镜复制�
     '2 层王者之剑：复制面板生命上限再 −22.5%');
 });
 
-test('勇者新规则：开局无 60 币、习得 5 级、铸币修炼 +3~5、渴血之剑会成长并跨镜保留', () => {
+test('勇者新规则：开局无 60 币、习得 5 级、铸币修炼 +1~3、渴血之剑会成长并跨镜保留', () => {
   const { c } = setup(), T = c.Tower, H = c.TowerHero;
   const run = start(c);
   assert.equal(run.coins, 0, '开局不再送 60 试炼币');
@@ -308,7 +308,7 @@ test('勇者新规则：开局无 60 币、习得 5 级、铸币修炼 +3~5、�
   const trained = T.coinTrainHero('w:1');
   assert.equal(trained.ok, true, trained.msg);
   const after = Number(run.hero.weapons.find(it => it.startsWith('1:')).split(':')[1]);
-  assert.ok(after - before >= 3 && after - before <= 5, '铸币修炼应随机 +3~5 级，实际 +' + (after - before));
+  assert.ok(after - before >= 1 && after - before <= 3, '铸币修炼应随机 +1~3 级，实际 +' + (after - before));
   assert.equal(run.retryToken, 2, '铸币修炼消耗 1 枚铸币');
 
   /* 渴血之剑：拿到后每赢一场扣 1 次并要求献祭；献祭让它成长一层。 */
@@ -902,12 +902,12 @@ test('营火与镜外的新雪改为接下来 10 场每回合回血', () => {
   assert.equal(second.eventRegen[0].left, 10);
 });
 
-test('勇者真化武技白值 ×1.5 / 真5 ×2，普通模式不受影响', () => {
+test('勇者真化武技白值 ×1.2 / 真5 ×1.5，普通模式不受影响', () => {
   const { c } = setup(), H = c.TowerHero, S = c.State;
   assert.equal(H.trueBaseMul(10), 1);
-  assert.equal(H.trueBaseMul(11), 1.5);
-  assert.equal(H.trueBaseMul(14), 1.5);
-  assert.equal(H.trueBaseMul(15), 2);
+  assert.equal(H.trueBaseMul(11), 1.2);
+  assert.equal(H.trueBaseMul(14), 1.2);
+  assert.equal(H.trueBaseMul(15), 1.5);
 
   const hero = H.create({ picks: PICKS }).hero;
   hero.weapons = ['1:10']; hero.skills = [];
@@ -919,24 +919,24 @@ test('勇者真化武技白值 ×1.5 / 真5 ×2，普通模式不受影响', () 
   hero.weapons = ['1:11'];
   const normal11 = S.weaponInst('1:11');
   const f11 = H.fighter(hero);
-  assert.equal(f11.weapons[0].harmLo, Math.round(normal11.harmLo * 1.5), '真1白值 ×1.5');
-  assert.equal(f11.weapons[0].trueBaseMul, 1.5);
+  assert.equal(f11.weapons[0].harmLo, Math.round(normal11.harmLo * 1.2), '真1白值 ×1.2');
+  assert.equal(f11.weapons[0].trueBaseMul, 1.2);
 
   hero.weapons = ['1:15'];
   const normal15 = S.weaponInst('1:15');
   const f15 = H.fighter(hero);
-  assert.equal(f15.weapons[0].harmLo, Math.round(normal15.harmLo * 2), '真5白值 ×2');
-  assert.equal(f15.weapons[0].trueBaseMul, 2);
+  assert.equal(f15.weapons[0].harmLo, Math.round(normal15.harmLo * 1.5), '真5白值 ×1.5');
+  assert.equal(f15.weapons[0].trueBaseMul, 1.5);
   assert.equal(S.weaponInst('1:15').harmLo, normal15.harmLo, '普通模式仍是原始白值');
 
   hero.weapons = []; hero.skills = ['1:11'];
   const passive = H.fighter(hero);
-  const passive11 = Math.round(c.GData.passiveBonus(1, 11) * 1.5);
+  const passive11 = Math.round(c.GData.passiveBonus(1, 11) * 1.2);
   assert.equal(passive.power, 65 + passive11, '真化被动也吃白值乘数');
 
   hero.skills = ['8:15'];
   const skill = H.fighter(hero);
-  assert.equal(skill.skills[0].trueBaseMul, 2, '伤害技能真5标记 ×2');
+  assert.equal(skill.skills[0].trueBaseMul, 1.5, '伤害技能真5标记 ×1.5');
 });
 
 test('默认无尽模式仍以账号面板开局，不创建勇者资料', () => {

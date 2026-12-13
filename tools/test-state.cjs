@@ -3167,6 +3167,8 @@ test('板砖眩晕只跳 1 回合：张牙舞爪不延长眩晕', () => {
       let n = 0;
       for (let k = j + 1; k < rounds.length; k++) {
         const q = rounds[k];
+        // 两次板砖之间可能没有普通攻击。新命中的眩晕由外层下一次单独计数。
+        if (q.attacker === 1 && q.stunApplied) break;
         if (q.attacker !== 0) continue;
         if (q.action === 'stunned') { n++; continue; }
         if (q.action === 'weapon' || q.action === 'skill' || q.action === 'common' || q.action === 'pet') break;
@@ -3210,6 +3212,7 @@ test('闪避类藏品再叠也不会超过 55%', () => {
     pets: [], petSealWeapons: {}, petSealSkills: {}, healMul: 1, healMulBase: 1,
     petWeakPct: 0, petHealCut: false, petDotPlus: false, shell: 0, usedFakeDie: false,
   });
+  assert.equal(Sim.dodgeChanceOf(mk(0), mk(0)), 9 + 36 * 100 / 220, '双方敏捷均为 100 的基础闪避率');
   assert.equal(Sim.dodgeChanceOf(mk(0), mk(540)), Sim.rules.dodgeCap,
     '闪避精通多栏叠到 540% 也只能取最终上限');
   assert.equal(Sim.rules.dodgeCap, 55, '最终闪避上限就是 55%');

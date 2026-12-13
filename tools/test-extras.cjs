@@ -495,32 +495,34 @@ test('天梯30级门槛、胜3杯败1杯、防双击与重复回调', () => {
   assert.equal(s.joinRankCount, 2); assert.equal(g.battles[0].opts.kind, 'rank'); assertBalanced(g.markup);
 });
 
-test('天梯前10场免费、11-20每场5金、21-30每场10金、30场上限，次日恢复次数', () => {
+test('天梯前10场免费、每十场增加10金、41场起40金封顶，次日恢复次数', () => {
   const g = setup(), s = g.c.State.state(); s.level = 30; g.math.random = () => 0.5;
-  s.goldPoint = 200;
-  const feeAt = (n) => (n < 10 ? 0 : n < 20 ? 5 : 10);
-  let gold = 200;
-  for (let i = 0; i < 30; i++) {
+  s.goldPoint = 1050;
+  const feeAt = (n) => [0, 10, 20, 30, 40][Math.floor(n / 10)];
+  let gold = 1050;
+  for (let i = 0; i < 50; i++) {
     g.c.ClassicExtras.rank(); g.click('rank-fight'); g.settle(i, 1);
     gold -= feeAt(i);
     assert.equal(s.goldPoint, gold, '第 ' + (i + 1) + ' 场扣费');
     assert.equal(s.joinRankCount, i + 1);
   }
   assert.equal(s.goldPoint, 50); assert.equal(s.energy, 90);
-  g.c.ClassicExtras.rank(); assert.equal(g.node('rank-fight').disabled, true);
-  g.node('rank-fight').onclick(); assert.equal(g.battles.length, 30);
+  g.c.ClassicExtras.rank(); assert.equal(g.node('rank-fight').disabled, false);
+  assert.equal(g.c.State.rankFeeAt(100), 40);
+  g.click('rank-fight'); g.settle(50, 1);
+  assert.equal(s.goldPoint, 10);
   g.advance(86400000); g.c.ClassicExtras.rank(); assert.equal(s.joinRankCount, 0);
-  g.click('rank-fight'); assert.equal(s.goldPoint, 50); assert.equal(s.joinRankCount, 1);
+  g.click('rank-fight'); assert.equal(s.goldPoint, 10); assert.equal(s.joinRankCount, 1);
 });
 
-test('天梯不足5金不扣次数，中断仅退款一次且跨午夜不扣新日次数', () => {
+test('天梯不足10金不扣次数，中断仅退款一次且跨午夜不扣新日次数', () => {
   const g = setup(), s = g.c.State.state(); s.level = 30; s.joinRankCount = 10; s.goldPoint = 4;
   g.c.ClassicExtras.rank(); g.click('rank-fight'); assert.equal(g.battles.length, 0); assert.equal(s.joinRankCount, 10); assert.equal(s.goldPoint, 4);
-  s.goldPoint = 5; g.click('rank-fight'); assert.equal(s.goldPoint, 0); assert.equal(s.joinRankCount, 11);
+  s.goldPoint = 10; g.click('rank-fight'); assert.equal(s.goldPoint, 0); assert.equal(s.joinRankCount, 11);
   g.battles[0].opts.onError(); g.battles[0].opts.onError(); g.settle(0, 0);
-  assert.equal(s.goldPoint, 5); assert.equal(s.joinRankCount, 10); assert.equal(s.goldCup, 0);
+  assert.equal(s.goldPoint, 10); assert.equal(s.joinRankCount, 10); assert.equal(s.goldCup, 0);
   g.c.ClassicExtras.rank(); g.click('rank-fight'); g.advance(86400000); g.battles[1].opts.onError();
-  assert.equal(s.joinRankCount, 0); assert.equal(s.goldPoint, 5);
+  assert.equal(s.joinRankCount, 0); assert.equal(s.goldPoint, 10);
 });
 
 test('天梯胜利夺杯为明确离线概率，失败不会夺杯', () => {
@@ -599,17 +601,16 @@ test('天梯每天都可比赛（周日不休赛），金杯商店每天都能�
   const g = setup(), s = g.c.State.state(); s.level = 30;
   // 基准时间是周三：商店照样能打开
   g.c.ClassicExtras.rank(); g.click('rank-shop'); assert.match(g.page().html, /data-goods/);
-  /* 「跨日旧按钮要重新校验」用**每日场次上限**来验（原来靠周日休赛）：
-   * 先把今日场次打满，此时旧按钮的闭包仍指向「满场」那一份状态，
-   * 直接调用它不该开打；重新渲染出新按钮之后才轮到明天。 */
+  // 旧按钮仍应校验当前费用，不能用打开页面时的余额开赛。
   const st = g.c.State.state();
   const keep = st.joinRankCount;
-  st.joinRankCount = 30;
+  st.joinRankCount = 50;
+  st.goldPoint = 40;
   g.c.ClassicExtras.rank();
   const stale = g.node('rank-fight').onclick;
-  assert.equal(g.node('rank-fight').disabled, true, '满 30 场时按钮应当禁用');
+  st.goldPoint = 39;
   stale();
-  assert.equal(g.battles.length, 0, '满场时旧按钮不该开打');
+  assert.equal(g.battles.length, 0, '余额不足时旧按钮不该开打');
   /* 需求：周日不休赛 —— 推进 4 天（到周日）后按钮仍可点、点了就能开打。 */
   st.joinRankCount = keep;
   g.advance(4 * 86400000);
@@ -748,6 +749,27 @@ test('力敏速血永久丸共用累计额度，每月增加 2 次', () => {
   assert.equal(s.rankStatUsed, 3);
 });
 
+test('抽奖末格按本地日期三天轮换，过夜的十连确认不扣款', () => {
+  const g = setup(), s = g.c.State.state(), E = g.c.ClassicExtras;
+  s.goldPoint = 400;
+  E.lottery();
+  const id = E.lotteryPrizes[9].id;
+  g.click('lottery-spin10');
+  const confirm = g.modals.at(-1).buttons[1].run;
+  g.advance(86400000);
+  confirm();
+  assert.equal(s.goldPoint, 400);
+  assert.equal(s.lotteryFree, 1);
+  const cycle = [36, 39, 82];
+  assert.ok(cycle.includes(id));
+  for (let i = 1; i <= 3; i++) {
+    const prize = E.lotteryPrizes[9];
+    assert.equal(prize.id, cycle[(cycle.indexOf(id) + i) % 3]);
+    assert.equal(prize.count, 2);
+    g.advance(86400000);
+  }
+});
+
 test('抽奖首抽免费、防双击，付费经验奖扣20并真正升级', () => {
   const g = setup(), s = g.c.State.state(); g.math.random = () => 0;
   g.c.ClassicExtras.lottery(); const first = g.node('lottery-spin').onclick; first(); first();
@@ -798,6 +820,9 @@ test('每日抽奖：右上角抽奖卷角标 + 删掉底部说明 + 连抽 10 �
   const beforeTickets = s2.props[50], beforeGold = s2.goldPoint;
   g2.math.random = () => 0;              // 固定抽到「不发金松果」的那一档，好核对扣费
   g2.click('lottery-spin10');
+  assert.equal(s2.lotteryFree, 2);
+  assert.match(g2.modals.at(-1).html, /金松果 60/);
+  g2.modals.at(-1).buttons[1].run();
   assert.equal(s2.lotteryFree, 0, '先吃掉 2 次免费');
   assert.equal(s2.props[50] || 0, 0, '再吃掉 5 张抽奖卷（扣到 0 时字段会被删掉）');
   assert.equal(s2.goldPoint, beforeGold - 60, '剩下 3 次按 20 金松果扣');

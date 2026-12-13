@@ -19,7 +19,6 @@
 
   /* 复刻侧说明（不是原版文案）：只给仍没接服务器数据的征战页留一句。 */
   const NOTE = {
-    miracleRecord: '这里显示「神迹当前共为你提升了——」那四行累计值。',
     warBoss: '原版点 BOSS 是「报名 / 查看对局」（要征战令与匹配服务），复刻还没有这套数据。',
     warRecord: '原版「战绩」是向服务器要报名与对战记录，复刻还没有这套数据。',
   };
@@ -30,27 +29,22 @@
     altar: {
       scene: 'village-altar', bundle: 'tags-homeland.json', symbol: '3957', frame: 1, title: '祭坛',
       wire: wireAltar,
-      note: '「领取」每天一次，「升级」扣金松果并开始倒计时 —— 都照原版。',
     },
     'altar-up': {
       scene: 'village-altar', bundle: 'tags-homeland.json', symbol: '3957', frame: 5, title: '祭坛 · 升级',
       wire: wireLandLevelUp, build: 'altar',
-      note: '升级需要金松果，升完要等倒计时；完成时间到了再进村庄就会结算。',
     },
     miracle: {
       scene: 'village-miracle', bundle: 'tags-homeland.json', symbol: '3957', frame: 3, title: '神迹',
       wire: wireMiracle,
-      note: '每次升级给 1 个随机属性点，「记录」里能看到历年加了多少。',
     },
     'miracle-record': {
       scene: 'village-miracle', bundle: 'tags-homeland.json', symbol: '3957', frame: 4, title: '神迹 · 记录',
       wire: wireMiracleRecord,
-      note: NOTE.miracleRecord,
     },
     'miracle-up': {
       scene: 'village-miracle', bundle: 'tags-homeland.json', symbol: '3957', frame: 5, title: '神迹 · 升级',
       wire: wireLandLevelUp, build: 'miracle',
-      note: '升级需要金松果，升完要等倒计时；完成时间到了再进村庄就会结算。',
     },
     beast: {
       scene: 'village-beast', bundle: 'tags-summons.json', symbol: '4381', frame: 1, title: '幻兽牧场',
@@ -279,21 +273,6 @@
   /** 页面底部说明（复刻侧补的）：DOM 盖在 SVG 上，pointer-events:none，只停一会儿自动收起；
    *  它压在弹窗自己的按钮上，常驻会挡视线、像原版按钮坏了。点未接的按钮会再叫出来。 */
   const NOTE_MS = 5000;
-  /** 建筑等级角标：3957/4381 导出里没有 text1 字段（原版 setText(text1, "LV"+level)），用 DOM 补。 */
-  function showBuildingLevel(container, key, label, style) {
-    if (!container) return null;
-    for (const old of container.querySelectorAll('.ssfight-building-level')) old.remove();
-    const b = building(key);
-    if (!b) return null;
-    const d = document.createElement('div');
-    d.className = 'ssfight-building-level sf-clickthrough';
-    d.textContent = (label || BUILDING_LABEL[key] || key) + ' Lv' + b.level + (b.upgrading ? ' · 升级中' : '');
-    if (style) d.style.cssText = style;
-    container.appendChild(d);
-    return d;
-  }
-  const BUILDING_LABEL = { altar: '祭坛', miracle: '神迹', beast: '幻兽牧场' };
-
   function showNote(container, text) {
     if (!container) return;
     let n = container.querySelector('.ssfight-note');
@@ -349,9 +328,8 @@
   function wireAltar(view, page, container) {
     const t = T();
     const b = building('altar');
-    showBuildingLevel(container, 'altar', '祭坛', 'right:18px;top:64px');
-    // text1：原版 setText(text1, "LV"+level)，但 3957 f1 没有这个字段（只有 text2/text3），写了也不显示。
-    // text2：三行几率说明，原版由 getBuildingUpInfo(level) 的三个百分比拼成（:9827）。
+    // text1：原版 `setText(text1, "LV" + building.level)` —— 第 1 帧里没有这个字段
+
     if (t && b) {
       const info = State.buildingUpInfo(b.level);
       t.setText(clipOf(view, 'text2'),
@@ -375,7 +353,6 @@
     if (claimed) setVisible(clipOf(view, 'button1'), false);
     wireClickable(clipOf(view, 'button2'), () => openPage('altar-up'));
     wireClickable(clipOf(view, 'button3'), backToVillage);
-    showNote(container, PAGES.altar.note);
   }
 
   /* 通用「升级确认」页（原版 homeLandLevelUp(building):10875）：家园弹出停第 5 帧，写六个字段
@@ -411,11 +388,30 @@
     move(up, cu, cb, ru);
     move(back, cb, cu, rb);
   }
+  function baseMatrixOf(clip) {
+    const p = String(clip && clip.g && clip.g.__baseMa || '').split(',').map(Number);
+    return p.length === 6 && p.every((v) => Number.isFinite(v)) && p[0] ? p : null;
+  }
+  function visualCenterX(clip, m) {
+    try {
+      const b = clip.g.getBBox();
+      if (b && b.width > 0) return m[4] + (b.x + b.width / 2) * m[0];
+    } catch (e) {}
+    return m[4];
+  }
+  function arrangePetButtons(view, primaryName, backName) {
+    const primary = clipOf(view, primaryName), back = clipOf(view, backName);
+    if (!primary || !back || !primary.setExtraTransform || !back.setExtraTransform) return;
+    const a = baseMatrixOf(primary), b = baseMatrixOf(back);
+    if (!a || !b || !a[3] || !b[3]) return;
+    const dx = visualCenterX(back, b) - visualCenterX(primary, a);
+    primary.setExtraTransform('translate(' + (dx / a[0]).toFixed(3) + ',' + (-5 / a[3]).toFixed(3) + ')');
+    back.setExtraTransform('translate(' + (-dx / b[0]).toFixed(3) + ',' + (-5 / b[3]).toFixed(3) + ')');
+  }
   function wireLandLevelUp(view, page, container) {
     const t = T();
     swapUpgradeButtons(view);
     const b = buildingOf(page);
-    if (page && page.build) showBuildingLevel(container, page.build, BUILDING_LABEL[page.build], 'right:18px;top:64px');
     const key = page.build;
     const label = (window.State && State.BUILDING_LABEL) ? State.BUILDING_LABEL[key] : key;
     if (!b) { wireClickable(clipOf(view, 'button2'), backToVillage); return; }
@@ -451,10 +447,6 @@
       openPage(key);
     });
     wireClickable(clipOf(view, 'button2'), () => openPage(key));
-    showNote(container, key === 'beast'
-      ? (atMax ? '幻兽牧场已达最高等级。'
-        : ('升级后领导力 ' + leadNow + '→' + leadNext + '，存储格 +1，孵化点 +200。'))
-      : page.note);
   }
 
   /* ============================================================
@@ -465,11 +457,9 @@
    * 第 3 帧那段说明（"每次升级均可获得1个随机属性点 / （5点生命/1点力量/1点敏捷/1点速度）"）
    * 是**素材里就有的静态文案**（文本标签 3838，没有实例名），所以不用改。 */
   function wireMiracle(view, page, container) {
-    showBuildingLevel(container, 'miracle', '神迹', 'right:18px;top:64px');
     wireClickable(clipOf(view, 'button1'), () => openPage('miracle-record'));
     wireClickable(clipOf(view, 'button2'), () => openPage('miracle-up'));
     wireClickable(clipOf(view, 'button3'), backToVillage);
-    showNote(container, PAGES.miracle.note);
   }
 
   /* ============================================================
@@ -479,7 +469,6 @@
    *      button1 = 回神迹页。四行累计值来自服务端 `miracleRecord.do` 的
    *      `hpAdd/powerAdd/agilityAdd/speedAdd`，复刻直接读存档里攒下来的那一份。 */
   function wireMiracleRecord(view, page, container) {
-    showBuildingLevel(container, 'miracle', '神迹', 'right:18px;top:64px');
     const t = T();
     const rec = (window.State && State.miracleRecord) ? State.miracleRecord() : { power: 0, agility: 0, speed: 0, hp: 0 };
     if (t) {
@@ -488,7 +477,6 @@
         rec.agility + '点敏捷\n' + rec.speed + '点速度');
     }
     wireClickable(clipOf(view, 'button1'), () => openPage('miracle'));
-    showNote(container, PAGES['miracle-record'].note);
   }
 
   /* ============================================================
@@ -676,7 +664,6 @@
   function wireBeast(view, page, container, quiet) {
     const t = T();
     clearPetArt(container);
-    if (!quiet) showBuildingLevel(container, 'beast', '幻兽牧场', 'left:18px;top:96px');
     const list = ensureSelectedPet();
     const cap = State.petCapacity();
     // 格子数按「牧场容量」算，不按已有幻兽数算：空位也要画出来。
@@ -685,13 +672,11 @@
     const pageCount = Math.max(1, Math.ceil(slotCount / 6));
     beastPage = Math.max(1, Math.min(pageCount, Number(beastPage) || 1));
     const start = (beastPage - 1) * 6;
-    const beastBadge = container && container.querySelector('.ssfight-building-level');
-    if (beastBadge) beastBadge.textContent = 'Lv' + ((building('beast') || {}).level || 1) + ' · 格子 ' + list.length + '/' + cap;
     const hs = layoutScale(container) || 1;
     if (t) {
       t.setText(clipOf(view, 'text11'), '孵化点：' + (Number((State.state() || {}).hatchPoint) || 0));
       t.setText(clipOf(view, 'page'), beastPage + '/' + pageCount);
-      t.setText(clipOf(view, 'text12'), list.length ? '' : '还没有召唤兽，快去孵化吧！');
+      t.setText(clipOf(view, 'text12'), list.length ? '格子 ' + list.length + '/' + cap : '还没有召唤兽，快去孵化吧！');
     }
     for (let i = 1; i <= 6; i++) {
       const idx = start + i - 1;
@@ -771,7 +756,6 @@
     wireClickable(clipOf(view, 'button3'), openFeed);
     wireClickable(clipOf(view, 'button4'), openEvolve);
     wireClickable(clipOf(view, 'levelup'), () => openPage('beast-up'));
-    showNote(container, PAGES.beast.note);
   }
   // 同 repaintChooser：翻页只重画 6 个格子，不拆 4381 整页、不重拉 tags-summons。
   function repaintBeast() {
@@ -785,6 +769,7 @@
 
   function wireBeastHatch(view, page, container) {
     preparePetPage(view, 'textMc egg button1 button2');
+    arrangePetButtons(view, 'button1', 'button2');
     setTextByName(clipOf(view, 'textMc'), 'text1', '孵化点：' + (Number((State.state() || {}).hatchPoint) || 0));
     wireClickable(clipOf(view, 'button1'), () => {
       const r = State.hatchPet();
@@ -837,6 +822,7 @@
   /* ---------- 编队 ---------- */
   function wireBeastTeam(view, page, container) {
     preparePetPage(view, 'text1 c1 c2 c3 button1 button2 button3');
+    arrangePetButtons(view, 'button2', 'button3');
     const list = statePets();
     const used = list.filter((p) => teamDraft.includes(p.key)).reduce((n, p) => n + p.leadership, 0);
     const cap = State.petLeadership ? State.petLeadership() : 0;
@@ -873,6 +859,7 @@
   /* ---------- 喂养 ---------- */
   function wireBeastFeed(view, page, container) {
     preparePetPage(view, 'cc c1 c2 c3 text1 button1 button2');
+    arrangePetButtons(view, 'button1', 'button2');
     const list = ensureSelectedPet();
     const pet = list.find((p) => p.key === selectedPetKey);
     if (!pet) { wireClickable(clipOf(view, 'button2'), backBeast); return; }
@@ -936,6 +923,7 @@
   }
   function wireBeastEvolve(view, page, container) {
     preparePetPage(view, 'text1 toSummons formulas button1 button3');
+    arrangePetButtons(view, 'button1', 'button3');
     const list = statePets();
     if (!list.length) { wireClickable(clipOf(view, 'button3'), backBeast); return; }
     normalizeEvolveDraft();
@@ -950,6 +938,8 @@
         : picked < 3 ? ('还需选 ' + (3 - picked) + ' 只同星级幻兽\n第1格目标，后两格材料')
           : ('本次进化将花费' + cost + '金松果\n产物：随机' + (target.grade + 1) + '星幻兽');
     setTextByName(view, 'text1', desc);
+    const description = clipOf(view, 'text1');
+    if (description && window.SfRender && SfRender.layoutText) SfRender.layoutText(description.g || description, { size: 8 });
     const formulas = clipOf(view, 'formulas');
     stopAt(formulas, 3);
     for (let i = 0; i < 3; i++) paintPetCell(formulas, 'c' + (i + 1), pets[i], container, () => chooseEvolveSlot(i));
@@ -1067,6 +1057,7 @@
       clearPetArt(current.container);
       const note = current.container.querySelector('.ssfight-note');
       if (note && note.__hide) clearTimeout(note.__hide);
+      if (note) note.remove();
     }
     if (current && current.view) { try { current.view.destroy(); } catch (e) {} }
     if (current && window.SfRender && SfRender.releaseExtra) {

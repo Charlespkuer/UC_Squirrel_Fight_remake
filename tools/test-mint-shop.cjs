@@ -1159,12 +1159,13 @@ hr('8. 界面接线（UI 分流 / 战后自动进店 / 两套 API 不串味）')
     ui.click('mintswap' + c.Tower.rowRefOf(run, 'C01').key);
     const confirm = ui.last('modal');
     assert.ok(confirm && confirm.content.includes('磐石之躯'), '应当先弹确认窗：' + (confirm && confirm.title));
+    let swapToast = '';
+    c.document.body.appendChild = (el) => { if (el.className === 'run-toast') swapToast = el.textContent; };
     ui.modalButton('交换').run();
     assert.equal(run.shop, null, '换完店立刻收摊');
     assert.ok(!(run.permanent || []).some((b) => b.id === 'C01'), '源增益应当被收走');
-    const got = ui.last('modal');
-    assert.ok(got && got.title === '交换成功', '应当弹「交换成功」：' + (got && got.title));
-    assert.ok(got.content.includes('运营类'), '换到的应当是运营类（固定随机命中那一支）');
+    assert.ok(c.TowerData.opsPool.some(b => swapToast === '换回【' + b.name + '】'), '提示应显示实际换到的运营类增益 ' + swapToast);
+    assert.ok(ui.last('modal') === confirm, '交换完用短提示，不重复弹窗');
   });
 
   check('界面冒烟：点「免费刷新」→ 货架换一批且锁掉交换；点「继续战斗」→ 收摊', () => {
@@ -2187,22 +2188,51 @@ hr('13. 2026-10 用户口径：抽奖卷只在结算时算（放弃本局弹窗�
     assert.equal(r.tickets, 0, '实发也必须是 0 张：' + JSON.stringify(r));
   });
 
-  check('放弃本局弹窗：通过层数 + 铸币奖励，累计额度与实发一致', () => {
+  check('积分跨局、读档与跨周补领，旧票数保留，同局不重复累计', () => {
+    const c = setup(7), R = c.TowerRewards, S = c.State;
+    const week = '2026-12-07';
+    const old = { week, tickets: 29, runs: [] };
+    const first = R.settle({ box: old, week, runId: 'a', score: 950 });
+    assert.equal(first.result.granted, 0);
+    const second = R.settle({ box: first.box, week, runId: 'b', score: 1150 });
+    assert.equal(second.result.granted, 1);
+    assert.equal(second.box.tickets, 30);
+    assert.equal(second.result.scoreRemainder, 100);
+    S.state().towerWeek = second.box;
+    S.save();
+    assert.ok(S.load());
+    const again = R.settle({ box: S.state().towerWeek, week, runId: 'b', score: 1150 });
+    assert.ok(again.result.duplicate);
+    assert.equal(again.box.score, 2100);
+    const next = R.settle({ box: again.box, week: '2026-12-14', runId: 'c', score: 0 });
+    assert.equal(next.result.weekCap, 50);
+    assert.equal(next.result.granted, 1);
+    assert.equal(next.box.scoreClaims, 2);
+    assert.equal(next.box.tickets, 31);
+    S.state().towerWeek = { week, tickets: 0, score: 2100, scoreClaims: 1, runs: [] };
+    c.Tower._debugRun('endless').score = 0;
+    const preview = c.Tower.previewSettleTickets();
+    assert.equal(preview.scoreTickets, 0);
+    assert.equal(preview.layerTickets, 1, '明细需包含往期可补领积分');
+    assert.equal(preview.total, 1);
+  });
+
+  check('放弃本局弹窗：累计积分 + 铸币奖励，累计额度与实发一致', () => {
     const c = setup(88);
     const TD = c.TowerData, T = c.Tower;
     const ui = uiHarness(c);
     const run = T._debugRun('endless');
+    run.score = 8120;
     run.retryToken = 14;                    // 14 枚 > 兑换上限 10，考「超出作废」那一支
     run.coins = 60;                         // 试炼币：不折现
     const pv = T.previewSettleTickets();
     assert.equal(pv.layer, 88);
-    assert.equal(pv.layerTickets, Math.floor(88 / 10), '每累计通过 10 层 1 张');
+    assert.equal(pv.layerTickets, 8, '每累计 1000 分 1 张');
     assert.equal(pv.mint, 14);
     assert.equal(pv.bonusTickets, 1, '铸币超过 10 枚只奖励 1 张');
     assert.equal(pv.mintConverted, 0, '不再按 1:1 折现');
     assert.equal(pv.total, pv.layerTickets + 1, '试炼币不参与');
     /* ② 弹窗里真的把这个账写出来（点界面上的「放弃本局」走真代码路径） */
-    run.score = 120;                        // 非「还没开始」→ 货币条与按钮才渲染
     c.TowerUI.openEndless();
     const page = ui.last('page').content;
     assert.ok(page.indexOf('抽奖卷') < 0 || page.indexOf('data-tip') < page.indexOf('抽奖卷'),

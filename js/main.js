@@ -107,15 +107,47 @@
   /* 上一次真正落地的缩放参数：新平台（Android 16 / 折叠屏 / 分屏）会连续补发多拍
    * 数字，肉眼就是「界面缩放不停切换」。同样的结果只落一次，重复调用直接返回。 */
   let fitSignature = '';
+  // 上次做过「SVG 文本重排」的缩放值。切页只改 `#ui` 高度、缩放不变时不能再整页重排：
+  // 一次要量 3 遍全部 SVG；这是页面切换主线程尖峰的主要来源（弱机 4× 降速约 100~180ms）。
+  let textScaleSignature = '';
+  // 视口尺寸缓存：`clientWidth/Height` 会强制布局。页面刚挂完就量，等于把整页的首次
+  // 布局拉进点击处理里（弱机 4× 降速可到 100ms+）。尺寸只在 resize / 全屏 / 系统栏变化时重取。
+  let viewportCache = { w: 0, h: 0 };
+  function invalidateViewport() { viewportCache.w = 0; viewportCache.h = 0; }
+  function viewportSize() {
+    if (!viewportCache.w || !viewportCache.h) {
+      const de = document.documentElement || {};
+      viewportCache.w = Math.max(1, de.clientWidth || window.innerWidth || W);
+      viewportCache.h = Math.max(1, de.clientHeight || window.innerHeight || H);
+    }
+    return viewportCache;
+  }
+  // `#ui` 的 CSS transform 变化后，Android WebView 会把 SVG 文本留在旧缩放的布局里
+  // （裁剪框/字号不跟随），表现为文字截断、旧值残影。对每个 SVG 根做一次字号样式抖动，
+  // 强制文本重新布局；合并到下一帧只做一次。
+  let svgTextRepaint = 0;
+  function invalidateSvgTextLayout(ui) {
+    if (!ui || svgTextRepaint) return;
+    const raf = window.requestAnimationFrame || ((fn) => setTimeout(fn, 0));
+    svgTextRepaint = raf(() => {
+      svgTextRepaint = 0;
+      const svgs = ui.querySelectorAll ? ui.querySelectorAll('svg') : [];
+      if (!svgs.length) return;
+      for (const svg of svgs) svg.style.fontSize = '1px';
+      void ui.offsetWidth;
+      for (const svg of svgs) svg.style.fontSize = '';
+    });
+  }
   function fitCanvas(force) {
     // 页面高度由展示层决定：复刻的菜单页是 920:560 → 712.174，战斗/首页 canvas 是 690。
     const layoutHeight = (window.UI && UI.layoutHeight) ? UI.layoutHeight(W, H)
       : ($('#ui .classic-page') ? W * 560 / 920 : H);
-    // 「弹窗出现/消失」时变化，导致整屏缩放跳一下；macOS 的覆盖式滚动条不占位，
-    // 所以在 mac 上看不出来 —— 这里统一按不含滚动条的尺寸算，两个平台就一致了。
-    const de = document.documentElement || {};
-    const vw = Math.max(1, de.clientWidth || window.innerWidth || W);
-    const vh = Math.max(1, de.clientHeight || window.innerHeight || layoutHeight);
+// 而 window.innerWidth/Height 含。Windows 的滚动条占位会让 innerWidth 在
+// 「弹窗出现/消失」时变化，导致整屏缩放跳一下；macOS 的覆盖式滚动条不占位，
+// 所以在 mac 上看不出来 —— 这里统一按不含滚动条的尺寸算，两个平台就一致了。
+    const size = viewportSize();
+    const vw = size.w;
+    const vh = size.h;
     const st = settingsSnapshot();
     const tightHome = !!(window.SfUiMain && document.querySelector('.ssfight-home:not([data-sf-battle-hold])'));
     const uiHeight = tightHome ? layoutHeight : H;
@@ -133,6 +165,9 @@
       st.fullscreen === true, st.resolution || 'auto'].join('|');
     if (!force && signature === fitSignature) return;
     fitSignature = signature;
+    const scaleSignature = sx.toFixed(6) + '|' + sy.toFixed(6);
+    const retype = !!force || scaleSignature !== textScaleSignature;
+    textScaleSignature = scaleSignature;
     canvas.style.width = W * sx + 'px';
     canvas.style.height = H * sy + 'px';
     const ui = $('#ui');
@@ -143,10 +178,21 @@
     ui.style.fontSize = (16 * Math.min(sx, sy)) + 'px';
     // 位图数字按设计尺寸逐字绘制，缩放变化后需要按新比例重画一次。
     if (window.UI && UI.renderNumbers) UI.renderNumbers();
-    // 标题页是静态的（不再跑 rAF 循环）：窗口尺寸变化时补画一次背景。
+    if (retype) invalidateSvgTextLayout(ui);
     if (mode === 'title') { try { drawHomeBg(ctx, homeBgBlur()); } catch (e) {} }
   }
-  window.addEventListener('resize', () => fitCanvas());
+  // 窗口拖动/分屏会连发多拍 resize；每拍都量布局+重画数字会把主线程占满。
+  let fitFrame = 0;
+  function scheduleFit() {
+    if (fitFrame) return;
+    const raf = window.requestAnimationFrame || ((fn) => setTimeout(fn, 16));
+    fitFrame = raf(() => { fitFrame = 0; try { fitCanvas(); } catch (e) {} });
+  }
+  window.addEventListener('resize', () => { invalidateViewport(); scheduleFit(); });
+  window.addEventListener('orientationchange', () => { invalidateViewport(); scheduleFit(); });
+  if (window.visualViewport && window.visualViewport.addEventListener) {
+    window.visualViewport.addEventListener('resize', () => { invalidateViewport(); scheduleFit(); });
+  }
 
   /** 存档里的本机偏好（音量/静音/分辨率/全面屏）；存档还没载入时用 localStorage 兜底。 */
   function settingsSnapshot() {
@@ -180,6 +226,8 @@
       const bridge = window.SSDZAndroid;
       if (bridge && typeof bridge.setSystemBarsHidden === 'function') {
         bridge.setSystemBarsHidden(hide ? '1' : '0');
+        // 系统栏隐藏/恢复会改可视高度，但不一定补发 resize。
+        setTimeout(() => { invalidateViewport(); scheduleFit(); }, 60);
       }
     } catch (e) {}
     return hide;
@@ -215,6 +263,7 @@
   }
   function applyCompatRender() {
     const mode = compatRenderMode();
+    if (document.documentElement && document.documentElement.classList) document.documentElement.classList.toggle('render-compat', mode === 'on');
     try {
       if (window.SSDZRender && typeof SSDZRender.setSoftwareRender === 'function') {
         SSDZRender.setSoftwareRender(mode);
@@ -277,8 +326,8 @@
     fitCanvas();
     return String(key);
   }
-  // 进出系统全屏（含按 Esc）后重新算一次缩放；精简 DOM 环境（自检脚本）里没有这个 API
-  if (document.addEventListener) document.addEventListener('fullscreenchange', () => fitCanvas());
+// 进出系统全屏（含按 Esc）后重新算一次缩放；精简 DOM 环境（自检脚本）里没有这个 API
+  if (document.addEventListener) document.addEventListener('fullscreenchange', () => { invalidateViewport(); fitCanvas(); });
 
   const BASE_VOLUME = 0.35;
   function clampVolume(v) {
@@ -595,8 +644,11 @@
   }
 
   function scheduleClassicFightCore() {
+    if (!uiModeIsClassic()) return;
+    const conn = (window.navigator && navigator.connection) || {};
+    if (conn.saveData || /(^|-)2g/.test(String(conn.effectiveType || ''))) return;
     setTimeout(() => {
-      if (document.hidden) return;
+      if (document.hidden || !uiModeIsClassic()) return;
       try { if (window.SfFight && SfFight.preloadCore) SfFight.preloadCore(); } catch (e) {}
     }, 600);
   }
@@ -631,15 +683,10 @@
     setStatus('加载背景…');
     // 加载失败时退回自绘村庄，保证离线也能显示。
     /* 两张底图并行拉：主图失败才退 village.svg（退回本身要等主图结果，所以放在 then 里）。 */
-    const [mainImg, ssfImg] = await Promise.all([
+    const backgrounds = Promise.all([
       Engine.loadImage('images/ui/screens/main.jpg').then((img) => img || Engine.loadImage('images/ui/screens/village.svg')),
       Engine.loadImage('images/ssfight/ui/bitmap/3182_0.hd.jpg'),
     ]);
-    mainBg = mainImg || null;
-    mainBgSoft = !!mainBg && /main\.jpg$/i.test(mainBg.src || '');
-    mainBgSsfight = ssfImg || null;
-    drawLoading(0.25, '正在加载角色素材…');
-    setStatus('加载角色素材…');
     const coreSheets = ['SQ_01', 'SQ_02', 'weaponAttack', 'throwweaponAttack', 'main_e1', 'main_e2', 'main_e3',
       'wuqi', 'wuqi2', 'jineng', 'daoju', 'jinbeidaoju', 'tudi', 'go', 'starter_effect', 'loadingp',
       'fightNum_r', 'fightNum_g', 'fightNum_y', 'tilishuzi', 'energyNum', 'expNum', 'jingyanshuzi', 'num_28', 'num_36',
@@ -648,7 +695,14 @@
       'new', 'shengbai', 'tanchutiao', 'loadingShadow', 'substarate', 'substarate0', 'draw', 'activity', 'plus', 'minus'];
     /* 只有「首屏 + 首页」这批必须等。战斗图集（BATTLE_SHEETS）不在这里等 ——
      * 经典界面不用它，现代界面等首页挂好后由 `scheduleBattleAssets()` 空闲补拉。 */
-    await Engine.loadSheets(coreSheets);
+    const coreAssets = Engine.loadSheets(coreSheets);
+    const [mainImg, ssfImg] = await backgrounds;
+    mainBg = mainImg || null;
+    mainBgSoft = !!mainBg && /main\.jpg$/i.test(mainBg.src || '');
+    mainBgSsfight = ssfImg || null;
+    drawLoading(0.25, '正在加载角色素材…');
+    setStatus('加载角色素材…');
+    await coreAssets;
     drawLoading(0.85, '正在加载界面素材…');
     setStatus('加载界面素材…');
     // 角色/特效图集必须优先于场景图集，否则同名标签会被场景图元抢走

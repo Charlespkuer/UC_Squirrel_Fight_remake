@@ -103,6 +103,7 @@
 
   async function paintVectorIcon(clip, id) {
     if (!clip || !clip.g || !window.SfRender || !SfRender.mountSymbol) return;
+    if (Number(id) === 82 || Number(id) === 84 || Number(id) === 85) return;
     const map = await propIconMap();
     const rec = map && map.byId && map.byId[String(id)];
     const sym = rec && rec.id;
@@ -112,6 +113,8 @@
     document.body.appendChild(host);
     let view = null;
     try {
+      if (rec.bundle) await SfRender.loadExtra(rec.bundle);
+      if (clip.g.isConnected === false) return;
       view = await SfRender.mountSymbol(host, sym, {
         frame: 1, label: '道具矢量图标', viewBox: '0 -2 47 47',
       });
@@ -161,38 +164,44 @@
     if (cancel.setExtraTransform) cancel.setExtraTransform('translate(' + (-dx / sb).toFixed(3) + ',0)');
   }
 
-  // 取消在左、使用/购买在右，围绕弹窗中心对称；用 screenCTM 把目标中心换回设计单位，
-  // 所以 720p 手机和桌面缩放都一致。拿不到几何时退回 swapButtons。
-  const BUTTON_USE_SCALE = 1.03;   // 背包「使用」键放大到商店窗两颗按钮的视觉大小
+  // 取消在左、使用/购买在右，围绕弹窗中心对称。只按画稿 bbox + 原版 base matrix 排，
+  // 不读 getScreenCTM / 屏幕矩形：反馈壳会撑大按钮，iOS 15 的 CTM 还会漏掉祖先 scale。
+  // `centerAt`：舞台坐标里的对齐中心；不传时用舞台中心（4886 的弹窗面板本身居中）。
+  const BUTTON_USE_SCALE = 1.03;   // 道具窗两颗键放大到商店窗按钮的视觉大小（取消键同比例）
   const BUTTON_GAP_RATIO = 0.45;   // 间距 = 按钮宽度的 45%
-  function layoutActionButtons(view, right, cancel, mode) {
+  function layoutActionButtons(view, right, cancel, mode, centerAt) {
     if (!right || !cancel || !right.g || !cancel.g || !right.setExtraTransform) return false;
     const svg = right.g.ownerSVGElement || view.g.ownerSVGElement;
     const vb = svg && svg.viewBox && svg.viewBox.baseVal;
-    const centerX = vb && vb.width ? vb.x + vb.width / 2 : 160;
-    const ctm = svg && svg.getScreenCTM ? svg.getScreenCTM() : null;
-    if (!ctm || !(Math.abs(ctm.a) > 1e-6)) { swapButtons(right, cancel); return false; }
-    const scaleX = Math.abs(ctm.a);
-    const offsetX = ctm.e;
-    const midPx = offsetX + centerX * scaleX;
-    const place = (clip, isRight) => {
+    const wanted = centerAt == null ? NaN : Number(centerAt);
+    const centerX = Number.isFinite(wanted) ? wanted : (vb && vb.width ? vb.x + vb.width / 2 : 160);
+    const measure = (clip) => {
       const m = baseMatrix(clip);
-      if (!m) return false;
+      if (!m) return null;
       const s = Math.abs(m[0]) || 1;
       const k = mode === 'use' ? BUTTON_USE_SCALE / s : 1;
-      clip.setExtraTransform('scale(' + k.toFixed(5) + ')');
-      const r0 = clip.g.getBoundingClientRect();
-      if (!r0.width) return false;
-      const gap = r0.width * BUTTON_GAP_RATIO;
-      const targetPx = isRight
-        ? midPx + gap / 2 + r0.width / 2
-        : midPx - gap / 2 - r0.width / 2;
-      const tx = ((targetPx - (r0.left + r0.width / 2)) / scaleX) / s;
-      clip.setExtraTransform('translate(' + tx.toFixed(3) + ',0) scale(' + k.toFixed(5) + ')');
-      return true;
+      let b = clip.__hitBox;
+      if (!b || !b.w) {
+        try {
+          const box = clip.g.getBBox();
+          b = { x: box.x, y: box.y, w: box.width, h: box.height };
+        } catch (e) { return null; }
+      }
+      if (!b || !(b.w > 0)) return null;
+      return {
+        m, s, k, width: b.w * s * k,
+        centerLocal: (Number(b.x) || 0) + (Number(b.w) || 0) / 2,
+      };
     };
-    const okA = place(cancel, false), okB = place(right, true);
-    if (!okA || !okB) { swapButtons(right, cancel); return false; }
+    const a = measure(cancel), b = measure(right);
+    if (!a || !b) { swapButtons(right, cancel); return false; }
+    const gap = Math.min(a.width, b.width) * BUTTON_GAP_RATIO;
+    const place = (clip, info, targetCenter) => {
+      const tx = (targetCenter - info.m[4]) / info.m[0] - info.k * info.centerLocal;
+      clip.setExtraTransform('translate(' + tx.toFixed(3) + ',0) scale(' + info.k.toFixed(5) + ')');
+    };
+    place(cancel, a, centerX - gap / 2 - a.width / 2);
+    place(right, b, centerX + gap / 2 + b.width / 2);
     return true;
   }
 
@@ -344,7 +353,6 @@
       fillBuy(view, id, base);
       const buy = clipOf(view, 'button2');
       const cancel = clipOf(view, 'button3');
-      layoutActionButtons(view, buy, cancel, 'buy');
       const setReason = (text) => writeRemark(view, text == null ? '' : text);
       const draw = () => {
         if (!buy) return;
@@ -395,6 +403,9 @@
         else draw();
       }, 'buy', { idle: 1, hover: 2 });
       wireButton(cancel, () => closeSession(rec), 'cancel');
+      // 必须等 popWrap 量完画稿再排版：先排版会把按钮旧宽度当成间距基准，
+      // 反馈壳把按钮撑大后两键会挤在一起。
+      layoutActionButtons(view, buy, cancel, 'buy');
       draw();
       try { if (window.Main && Main.resizeLayout) Main.resizeLayout(); } catch (e) {}
       return handle;
@@ -406,26 +417,42 @@
     }
   }
 
-  // 4886 的 vipDes 原版只有一两行：按 __textBox 框宽断行，最多两行，超出截断。
+  // 长文本字段断行。统一走 `SfUiMain.toolkit.wrapToField` —— 状态页/消息页同款唯一实现：
+  // 按字段真实可用宽度（bd 宽 − 左右边距）+ canvas 实测字宽断行。
+  // ⚠ 不要退回本地按"字号 × 1.2em"估字宽的旧逻辑：那只是近似，和 textfields-index.json
+  // 的 charsPerLine 口径不一致，会把每行塞得比框宽还长（转生果 20 字/行 > 框宽 223.3px，
+  // 越界 16.7px）。字段没有可用宽度信息时才按字号 × 1.2 兜底估算。
+  function wrapFieldText(clip, text, size, cap, max) {
+    const src = String(text == null ? '' : text);
+    const tb = clip.__textBox;
+    const meta = tb && tb.meta;
+    if (meta && meta.bd) return SfUiMain.toolkit.wrapToField(clip, src, max);
+    // 字段没有可用宽度信息（meta.bd 缺失）时的兜底：按字段自身字号估字宽。
+    const h = (meta && parseFloat(meta.fh)) || 12;
+    const per = Math.max(8, Math.min(cap, Math.floor(h / (size * 1.2))));
+    const lines = [];
+    for (const para of src.split('\n')) {
+      let line = '';
+      for (const ch of para) {
+        if (line.length >= per) { lines.push(line); line = ''; }
+        line += ch;
+      }
+      lines.push(line);
+    }
+    if (!max || lines.length <= max) return lines.join('\n');
+    lines.length = max;
+    lines[max - 1] = lines[max - 1].slice(0, Math.max(1, per - 1)) + '…';
+    return lines.join('\n');
+  }
+
+  // 把 4886 的长文本字段（vipDes）压成小字号、按框宽断行；原版字段只有一两行。
   function setWrappedField(clip, text, size, maxLines, dy, maxCols) {
     if (!clip) return;
     size = Number(size) || 10;
-    const box = clip.__textBox && clip.__textBox.box;
-    const width = box ? Math.max(40, box.xmax - box.xmin) : 223;
     const cap = Math.max(8, Number(maxCols) || 20);
-    const per = Math.max(8, Math.min(cap, Math.floor(width / (size * 1.08))));
-    const lines = [];
-    for (const para of String(text == null ? '' : text).split(/\r\n|\r|\n/)) {
-      const chars = Array.from(para);
-      if (!chars.length) { lines.push(''); continue; }
-      for (let i = 0; i < chars.length; i += per) lines.push(chars.slice(i, i + per).join(''));
-    }
     const max = Math.max(1, Number(maxLines) || 2);
-    if (lines.length > max) {
-      lines.length = max;
-      lines[max - 1] = Array.from(lines[max - 1]).slice(0, Math.max(1, per - 1)).join('') + '…';
-    }
-    if (!SfRender.setText(clip, lines.join('\n'))) return;
+    const wrapped = wrapFieldText(clip, text, size, cap, max);
+    if (!SfRender.setText(clip, wrapped)) return;
     const texts = Array.from((clip.g || clip).querySelectorAll('text'));
     const baseY = texts.length ? Number(texts[0].getAttribute('y')) || 0 : 0;
     texts.forEach((t, i) => {
@@ -550,9 +577,11 @@
       fill(view, id);
       const use = clipOf(view, 'button1');
       const cancel = clipOf(view, 'button2');
-      layoutActionButtons(view, use, cancel, 'use');
       wireButton(use, () => { if (rec.onUse) rec.onUse(handle); }, 'use');
       wireButton(cancel, () => { closeSession(rec); if (rec.onCancel) rec.onCancel(); }, 'cancel');
+      // 必须等 popWrap 量完画稿再排版：先排版会把按钮旧宽度当成间距基准，
+      // 反馈壳把按钮撑大后两键会挤在一起。
+      layoutActionButtons(view, use, cancel, 'use');
       try { if (window.Main && Main.resizeLayout) Main.resizeLayout(); } catch (e) {}
     } catch (e) {
       if (window.__errs) window.__errs.push('prop use: ' + (e && e.message));

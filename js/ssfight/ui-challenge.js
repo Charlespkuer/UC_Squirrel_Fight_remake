@@ -2190,6 +2190,27 @@
     current.sub = { host: el, view: null };
     return el;
   }
+  // 7638 的关卡面板、返回键和页码与 4756 的难度页重叠。保留背景和顶栏。
+  function coverGateList(page, covered) {
+    const sub = page && page.sub;
+    if (!sub) return;
+    if (sub.coveredNodes) {
+      for (const node of sub.coveredNodes) node.classList.remove('sf-gate-underlay');
+      sub.coveredNodes = null;
+    }
+    if (!covered || page.tab !== 'gates') return;
+    const nodes = [];
+    for (const name of ['fubenSub', 'back', 'page']) {
+      const clip = clipOf(page.view, name);
+      if (clip) nodes.push(clip.g || clip);
+    }
+    // 3358 是无实例名的列表底板。
+    for (const rec of page.view.nodes.values()) {
+      if (rec.node && String(rec.id) === '3358') nodes.push(rec.node);
+    }
+    for (const node of nodes) node.classList.add('sf-gate-underlay');
+    sub.coveredNodes = nodes;
+  }
   async function openSub(frame) {
     const page = current;
     if (!page) return null;
@@ -2214,6 +2235,7 @@
       stopAt(view, frame || 5);
     }
     hideSubBackdrop(view);
+    coverGateList(page, frame === 5);
     return view;
   }
   function isCurrentSub(view, page) {
@@ -2247,6 +2269,7 @@
      * 不恢复的话退回一级页之后整页对鼠标没反应。放在 `current.sub = null` 之前取 host。 */
     if (current && current.host) setBaseRouterEnabled(current.host, true);
     if (!current || !current.sub) return;
+    coverGateList(current, false);
     if (current.sub.view) { try { current.sub.view.destroy(); } catch (e) {} }
     if (current.sub.host && current.sub.host.parentNode) current.sub.host.parentNode.removeChild(current.sub.host);
     current.sub = null;
@@ -2283,6 +2306,8 @@
    *  再多一行就压上去。两段文案都压到"够放"的条数。 */
   async function openGateConfirm(t, st) {
     const id = t * 6 + st;
+    const classic = window.UI && UI.classic;
+    if (classic && classic.stageRevivePrompt && classic.stageRevivePrompt(id)) return;
     const page = current;
     const view = await openSub(4);
     if (!isCurrentSub(view, page)) return;
@@ -2296,8 +2321,14 @@
     const enemyCount = GData.stageEnemyCount ? GData.stageEnemyCount(id) : 3;
     const expText = enemyCount === 1 ? String(GData.stageNpcExp(id, 1))
       : [1, 2, 3].map((i) => GData.stageNpcExp(id, i)).join('/');
-    /* `info1`（4730）：消耗 + 奖励。原版框高 86、字号 12 时行距 14.8，5 行会顶到框底；
-     * 缩到 11 号后仍是原字体、行数不变，但 5 行只到 65 左右，不再压到下面的 `info2`。 */
+
+    for (const [clip, dy] of [[info1, 12], [info2, 6]]) {
+      const g = clip && (clip.g || clip);
+      if (!g) continue;
+      g.__extra = 'translate(0,' + dy + ')';
+      const m = parseMatrix('matrix(' + (g.__baseMa || '1,0,0,1,0,0') + ')');
+      if (m) { m.f += dy; applyMatrix(g, m); }
+    }
     setFieldText(info1, '【消耗】' + cost + '\n【奖励】经验' + expText + '、金松果' + reward.gold + '、几率得碎片', 11);
     /* `info2`（4727）：对手 + 连战规则。原版框只放得下 3 行（框高 44、行距 11.8），
      * 4 行就会压住下面的两颗键 —— 缩到 11 号后 4 行到 39.6，刚好在框内。 */
@@ -2364,14 +2395,11 @@
     const mine = ++seq;
     destroyView();
     openTrace = 'destroyed mine=' + mine;
+    const targetTab = pendingTab || 'random';
+    const equipment = Promise.all([SfRender.loadExtra('tags-gear.json').catch(() => null), loadGearTables()]).catch(() => null);
     await SfRender.loadExtra('tags-challenge.json');
     if (mine !== seq || host.isConnected === false) { openTrace = 'stale'; return false; }
-    /* 对手立绘要贴**它自己的装备**（原版 `showFace`）：容器素材在 `tags-gear.json`（1.8 MB），
-     * 只有真进挑战页才拉；拉不到就只是不贴装备，不影响整页。 */
-    try { await SfRender.loadExtra('tags-gear.json'); } catch (e) {}
-    await loadGearTables();
-    if (mine !== seq || host.isConnected === false) { openTrace = 'stale'; return false; }
-    const view = await SfRender.mountSymbol(host, '7638', { frame: PAGE.random, label: '挑战' });
+    const view = await SfRender.mountSymbol(host, '7638', { frame: PAGE[targetTab] || PAGE.random, label: '挑战' });
     if (mine !== seq || host.isConnected === false) {
       try { view.destroy(); } catch (e) {}
       return false;
@@ -2384,7 +2412,11 @@
      * 之间切，不重量就会"屏幕边缘失去填充"）。 */
     try { if (window.Main && Main.resizeLayout) Main.resizeLayout(); } catch (e) {}
     applySilence(view);
-    try { showTab(pendingTab || 'random'); } catch (e) { if (window.__errs) window.__errs.push('challenge showTab: ' + (e && e.message)); }
+    try { showTab(targetTab); } catch (e) { if (window.__errs) window.__errs.push('challenge showTab: ' + (e && e.message)); }
+    equipment.then(() => {
+      if (mine !== seq || !current || current.view !== view || host.isConnected === false) return;
+      if (current.tab === 'friends' || current.tab === 'random') showUserPic(view, currentFoe());
+    });
     pendingTab = null;
     if (pendingGate != null && current) {
       const g = pendingGate; pendingGate = null;

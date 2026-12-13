@@ -545,6 +545,8 @@
   }
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const HERO_START_AT = { x: 268, y: 112.8, s: 0.7, sx: 0.64 };
+  const HERO_START_BUTTON_AT = { x: 268, y: 114.5, s: 0.75 };
+
   const HERO_TODO_BOX = { x: 148, y: 36, w: 150, h: 60, r: 7 };
   const HERO_TODO_FACTS = [
     { key: 'picks', x: 153, w: 43, label: '武技' },
@@ -704,19 +706,15 @@
       g = document.createElementNS(SVG_NS, 'g');
       g.setAttribute('pointer-events', 'none');
       g.setAttribute('transform', 'matrix(' + HERO_START_AT.s + ',0,0,' + HERO_START_AT.s + ',' + HERO_START_AT.x + ',' + HERO_START_AT.y + ')');
-      const text = document.createElementNS(SVG_NS, 'text');
-      text.setAttribute('x', '-1'); text.setAttribute('y', '8');
-      text.setAttribute('text-anchor', 'middle');
-      text.setAttribute('font-size', '16');
-      text.setAttribute('font-family', '"Microsoft YaHei","PingFang SC","Hiragino Sans GB",sans-serif');
-      text.setAttribute('font-weight', '900');
-      text.setAttribute('fill', '#fffdf1');
-      text.setAttribute('stroke', '#542201');
-      text.setAttribute('stroke-width', '3');
-      text.setAttribute('stroke-linejoin', 'round');
-      text.setAttribute('paint-order', 'stroke');
-      text.textContent = '开始挑战';
-      g.appendChild(text);
+      // 沿用原版开始挑战字形，并使用状态页更换装备按钮的描边色。
+      const label = document.createElementNS(SVG_NS, 'image');
+      const src = 'images/ui/icons/hero-start-label.svg';
+      const url = SfRender.assetUrl ? SfRender.assetUrl(src) : src;
+      label.setAttribute('href', url);
+      label.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', url);
+      label.setAttribute('x', '-39'); label.setAttribute('y', '-8.05');
+      label.setAttribute('width', '76'); label.setAttribute('height', '21.5');
+      g.appendChild(label);
       view.g.appendChild(g);
       view.__heroStartLabel = g;
     }
@@ -725,17 +723,14 @@
   function heroStartEnsure(view) {
     let start = view.__heroStart;
     if (start && start.g && start.g.isConnected) return start;
-    try { start = view.attachChild('3911', 1, 'hero-start'); } catch (e) { start = null; }
+    // 7186 正是「更换装备」在状态页使用的按钮，复用其原版外框及尺寸。
+    try { start = view.attachChild('7186', 1, 'hero-start'); } catch (e) { start = null; }
     if (!start || !start.g) return null;
     view.__heroStart = start;
     start.g.classList.add('sf-hero-start');
-    start.g.setAttribute('transform', 'matrix(' + HERO_START_AT.sx + ',0,0,' + HERO_START_AT.s + ',' + HERO_START_AT.x + ',' + HERO_START_AT.y + ')');
-    /* 3911 自带的「返回」白字是 depth 4 那一层；CSS `.sf-hero-start` 负责在所有帧里把它藏掉。 */
-    const hit = start.g.querySelector('[data-hit="1"]');
-    if (hit) {
-      hit.setAttribute('x', '-55'); hit.setAttribute('y', '-11');
-      hit.setAttribute('width', '108'); hit.setAttribute('height', '30');
-    }
+    start.g.setAttribute('role', 'button');
+    start.g.setAttribute('aria-label', '开始挑战');
+    start.g.setAttribute('transform', 'matrix(' + HERO_START_BUTTON_AT.s + ',0,0,' + HERO_START_BUTTON_AT.s + ',' + HERO_START_BUTTON_AT.x + ',' + HERO_START_BUTTON_AT.y + ')');
     return start;
   }
   /** 爬塔中的「铸币修炼」：与「开始挑战」共用 3911 金胶囊，只是文字与回调不同。
@@ -804,8 +799,8 @@
     const modal = window.UI && UI.classic && UI.classic.modal;
     if (!modal) return;
     const rows = all.map((it) => '<button type="button" class="hero-coin-train-row" data-hero-train-ref="' + esc(it.ref) + '">' +
-      '<b>' + esc(it.name) + '</b><span>' + esc(heroTrainLevelText(it.level)) + ' · 随机 +3~5 级</span><em>1 铸币</em></button>').join('');
-    const m = modal('铸币修炼', '<div class="hero-coin-train-panel"><p>选择一门武技，必定提升 <b>3~5</b> 个小级（封顶真5）。' +
+      '<b>' + esc(it.name) + '</b><span>' + esc(heroTrainLevelText(it.level)) + ' · 随机 +1~3 级</span><em>1 铸币</em></button>').join('');
+    const m = modal('铸币修炼', '<div class="hero-coin-train-panel"><p>选择一门武技，必定提升 <b>1~3</b> 个小级（封顶真5）。' +
       '当前铸币 <b class="gold-text">' + Math.max(0, Number(hero.coins) || 0) + '</b> 枚。</p>' +
       '<div class="hero-coin-train-list">' + rows + '</div></div>', [{ label: '返回', cls: 'muted' }], { small: true });
     if (!m || !m.element) return;
@@ -821,10 +816,8 @@
         }
         if (typeof out.left === 'number') hero.coins = Math.max(0, out.left);
         if (window.SfStatus && SfStatus.refresh) SfStatus.refresh();
-        modal('修炼完成', '<div class="result-box"><div class="result-title win">武技精进</div><p>' + esc(out.msg) + '</p>' +
-          '<p class="dim">消耗 1 枚铸币，剩余 ' + Math.max(0, Number(out.left) || 0) + ' 枚。</p></div>',
-          [{ label: '继续修炼', cls: 'gold', run: () => openHeroCoinTrain(hero, view) },
-           { label: '返回', cls: 'muted', run: () => { if (window.SfStatus && SfStatus.refresh) SfStatus.refresh(); } }], { small: true });
+        if (window.UI && UI.toast) UI.toast(out.msg + '，剩余 ' + Math.max(0, Number(out.left) || 0) + ' 枚铸币。');
+        openHeroCoinTrain(hero, view);
       };
     });
   }
@@ -1077,7 +1070,7 @@
       if (start) {
         heroStartLabelEnsure(view);
         wireClickable(start, {
-          hover: 2, press: 2, idle: 1,
+          hover: 0, press: 0, idle: 1,
           onFire: () => {
             if (!heroStartEnabled()) {
               if (window.UI && UI.toast) UI.toast('还需点亮 ' + Math.max(0, HERO_PICK_LIMIT - heroPickCount()) + ' 个武技。');
@@ -2357,8 +2350,8 @@
       any = true;
       const g = byType[i];
       stopAt(tab, g ? 1 : 2);
-      const set = (name, str) => { const c = clipOf(tab, name); if (c && t) t.setText(c, str == null ? '' : String(str)); };
-      set('t_name', g ? gearName(g) : '');
+      const set = (name, str, opts) => { const c = clipOf(tab, name); if (c && t) t.setText(c, str == null ? '' : String(str), opts); };
+      set('t_name', g ? gearName(g) : '', { noClip: true });
       set('t_base', baseText(i, g));
       set('t_addr', addrText(g));
       set('stone', gemText(g));
@@ -2415,10 +2408,28 @@
     addr: { size: 8.2, dx: 15, dy: 12, step: 13.4 },
     stone: { size: 9.5, dx: -6 },
   };
-  /* 「查看装备」四格里的装备图标块：原版 `c1` 的放置矩阵是 `0.8` 缩放、x=-2.5；
-   * 用户口径「装备图像 ui 稍微往右移动一点」——只给 c1 加一段局部平移，卡片和里面的
-   * 画稿一起走，文字列不动。`translate` 在 0.8 缩放之前，2.4 舞台单位约 8px（1280 宽）。 */
-  const FRIEND_GEAR_ICON_DX = 2.4;
+
+  const FRIEND_GEAR_ICON_DX = 5.4;
+  // 装备名与图标在同一 SVG 坐标系内对齐，只写绝对 x，重复 fill 不累积偏移。
+  // 不用屏幕矩阵：安卓 WebView 对祖先 CSS 缩放的屏幕坐标换算不一致。
+  function centerTextOverSlot(tab, nodes, field) {
+    const slot = clipOf(tab, field);
+    const sg = slot && (slot.g || slot);
+    const first = nodes[0];
+    if (!sg || !first || !sg.getBBox || !sg.getCTM || !first.getCTM) return;
+    let box, transform;
+    try {
+      box = sg.getBBox();
+      transform = first.getCTM().inverse().multiply(sg.getCTM());
+    } catch (e) { return; }
+    if (!box || !(box.width > 0) || !transform) return;
+    const x = Math.round((transform.a * (box.x + box.width / 2) + transform.c * (box.y + box.height / 2) + transform.e) * 100) / 100;
+    if (!Number.isFinite(x)) return;
+    for (const n of nodes) {
+      n.setAttribute('text-anchor', 'middle');
+      n.setAttribute('x', String(x));
+    }
+  }
   function tuneFriendGearText(tab) {
     if (!tab) return;
     const tune = (field, spec) => {
@@ -3269,9 +3280,38 @@
       return;
     }
     if (g.gem) {
-      const r = State.unsocketGem(key);
-      if (window.UI && UI.toast) UI.toast(r.msg);
-      refresh();
+      const text = '确定要卸下这颗宝石吗？卸下需要 5 金松果，宝石会放回背包。';
+      const remove = async () => {
+        let r;
+        try {
+          const callGem = window.StateCall || ((name, ...args) => Promise.resolve(State[name](...args)));
+          r = await callGem('unsocketGem', key);
+        } catch (e) {
+          if (window.UI && UI.toast) UI.toast('卸下失败：' + ((e && e.message) || e));
+          return;
+        }
+        if (window.UI && UI.toast) UI.toast((r && r.msg) || '卸下失败');
+        if (r && r.ok) refresh();
+      };
+      const fallback = () => {
+        if (C && C.modal) {
+          C.modal('卸下宝石', '<p>' + text + '</p>', [
+            { label: '取消', cls: 'muted' },
+            { label: '确定', cls: 'gold', run: remove },
+          ], { small: true });
+          return;
+        }
+        if (typeof window.confirm === 'function' && window.confirm(text)) void remove();
+      };
+      const originalConfirm = window.SfChallenge && SfChallenge.openOriginalConfirm;
+      if (originalConfirm && current && current.container) {
+        Promise.resolve(originalConfirm({
+          owner: current.container, label: '卸下宝石', text, accept: remove,
+          swapButtons: true, extraGap: 20,
+        })).then((view) => { if (!view) fallback(); }).catch(fallback);
+        return;
+      }
+      fallback();
       return;
     }
     /* ⚠ 不能写 `const S = S() || {}`：局部 `S` 会遮住模块里的 `S()`，

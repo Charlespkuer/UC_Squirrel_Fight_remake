@@ -155,11 +155,16 @@
 .elite-tag { font-style: normal; font-size: 17px; color: #fff; background: #c05151; border-radius: 10px; padding: 2px 10px; }
 /* 悬停气泡：挂在 body 上的 fixed 层（js/tower-ui.js 定位），不会被滚动容器裁掉 */
 .tower-tip-float {
-  position: fixed; z-index: 9999; display: none; max-width: 620px;
-  max-height: calc(100vh - 96px); overflow: auto;
+  position: fixed; z-index: 9999; display: none; width: max-content;
+  max-width: min(620px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
+  overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain;
   background: rgba(38, 24, 12, .96); color: #ffeccd; border: 2px solid #c9a468;
   border-radius: 14px; padding: 12px 16px; font-size: 20px; line-height: 1.45;
   white-space: pre-line; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); pointer-events: none;
+}
+@media (orientation: portrait) {
+  .tower-tip-float { padding: 10px 12px; font-size: clamp(14px, 3.8vw, 18px); }
 }
 
 .tower-debuffs { margin: 10px 0 4px; }
@@ -374,7 +379,9 @@
 
 .tower-caption-hint { display: block; margin-top: 3px; font-size: 17px; color: #9fb3d0; }
 
-.endless-buffs h4 { display: flex; align-items: center; gap: 10px; }
+.endless-buffs h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.endless-buffs [data-toggle-all] { font-size: 16px; padding: 2px 10px; min-height: 30px; }
+.endless-buffs [data-toggle-all].enable-all { background: linear-gradient(#dbffa7 0%, #a6e35a 27%, #6fb632 58%, #4b9625 100%); box-shadow: inset 0 3px 0 #ffffcb, inset 0 -3px 0 #347618, 0 2px 2px #40552680; }
 .buff-slot-count { font-size: 17px; color: #8a6a3a; background: rgba(196, 158, 92, .18); border-radius: 10px; padding: 0 8px; }
 .buff-empty { font-size: 18px; color: #a98a5c; }
 .replace-hint { font-size: 16px; color: #a8453a; font-weight: normal; }
@@ -898,6 +905,11 @@ ul.settle-calc li.total b { font-size: 22px; }
  * 否则整页一起淡入时左侧塔 UI 会闪一下（2026-10 用户反馈）。 */
 .tower-page.tower-fade-in .tower-main { animation: towerPageIn .19s ease-out both; }
 @keyframes towerPageIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+/* 触屏上整块增益集锦做位移会逐帧重绘；只淡入，观感接近且不卡。 */
+@media (hover: none) {
+  .tower-page.tower-fade-in .tower-main { animation-name: towerPageInTouch; }
+  @keyframes towerPageInTouch { from { opacity: 0; } to { opacity: 1; } }
+}
 
 .tower-page > .endless-mode-toggle { position: absolute; left: 8px; bottom: 4px; }
 .tower-page > .endless-mode-toggle .uc-button { min-height: 44px; font-size: 21px; padding: 3px 18px; }
@@ -1013,6 +1025,12 @@ ul.settle-calc li.total b { font-size: 22px; }
 .endless-summary .summary-body::-webkit-scrollbar { width: 7px; }
 .endless-summary .summary-body::-webkit-scrollbar-track { background: #f2e7ca; border-radius: 8px; }
 .endless-summary .summary-body::-webkit-scrollbar-thumb { background: #c4aa76; border-radius: 8px; }
+.tower-score-dialog .summary-progress { margin: 10px 0 4px; padding: 12px 14px; border: 1px solid #cfa75f; border-radius: 12px; background: linear-gradient(110deg,#6f512e,#94703a); color: #fff4d6; box-shadow: inset 0 1px #ffffff40; }
+.tower-score-dialog .summary-progress-head, .tower-score-dialog .summary-progress-caption { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.tower-score-dialog .summary-progress-head strong { margin-right: auto; font: bold 25px/1 Georgia,serif; font-variant-numeric: tabular-nums; color: #fff9df; }
+.tower-score-dialog .summary-progress-head b, .tower-score-dialog .summary-progress-caption b { color: #ffe28a; }
+.tower-score-dialog .summary-progress-track { height: 9px; overflow: hidden; margin: 9px 0 7px; border-radius: 6px; background: #3e3022; box-shadow: inset 0 1px 3px #0006; }
+.tower-score-dialog .summary-progress-track i { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg,#c58d2c,#ffe888); box-shadow: 0 0 8px #ffdc78; }
 .endless-summary .summary-buff-totals,
 .endless-summary .summary-notes { color: #9b8059; font-size: 12px; line-height: 1.5; }
 .endless-summary .summary-buff-totals { margin: 6px 0 0; }
@@ -1342,7 +1360,7 @@ ul.settle-calc li.total b { font-size: 22px; }
   .hero-status-gears, .hero-status-loadouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-.sf-hero-view .sf-hero-start g[type="shape"][depth="4"] { display: none !important; }
+.sf-hero-view .sf-hero-start g[type="shape"][depth="3"] { display: none !important; }
 .sf-hero-view .sf-hero-start { cursor: pointer; }
 .hero-gear-picker { position: fixed; top:0;right:0;bottom:0;left:0;inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 3vh 2vw; background: rgba(18, 28, 17, .6); font-family: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif; color: #6f512f; }
 .hero-gear-picker-panel { width: min(1040px, 96vw); max-height: 94vh; display: flex; flex-direction: column; overflow: hidden; border: 2px solid #d6bd8c; border-radius: 18px; background: #fffaf0; box-shadow: 0 14px 44px #0008, inset 0 0 0 3px #fffdf4; }

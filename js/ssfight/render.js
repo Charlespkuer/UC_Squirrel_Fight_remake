@@ -4,6 +4,10 @@
   'use strict';
 
   const BASE = 'images/ssfight/ui/';
+  const BITMAP_ALIAS = {
+    'bitmap/7691_0.hd.jpg': 'bitmap/3159_0.hd.jpg',
+    'bitmap/3860_0.hd.jpg': 'bitmap/3182_0.hd.jpg',
+  };
   const SVGNS = 'http://www.w3.org/2000/svg';
   const XLINK = 'http://www.w3.org/1999/xlink';
 
@@ -78,11 +82,11 @@
   // 按需加载装备包（tags-gear*.json 约 1.8MB）；不要并进 tags.json，否则每次进首页都白拉。
   async function loadExtra(file) {
     cancelExtraRelease(file);
-    const b = await load();
-    if (b.extra && b.extra.has(file)) return b;
+    if (bundle && bundle.extra && bundle.extra.has(file)) return bundle;
     if (extraPromises.has(file)) return extraPromises.get(file);
     const pending = (async () => {
-      const list = await fetchJsonRetry(file);
+      const [b, list] = await Promise.all([load(), fetchJsonRetry(file)]);
+      if (b.extra && b.extra.has(file)) return b;
       const exactGear = file === 'tags-gear.json' || file === 'tags-gear-color.json';
       b.extraLists.set(file, list);
       rebuildHash(exactGear);
@@ -92,7 +96,7 @@
     })();
     extraPromises.set(file, pending);
     try { return await pending; }
-    finally { extraPromises.delete(file); }
+    finally { if (extraPromises.get(file) === pending) extraPromises.delete(file); }
   }
 
   function cancelExtraRelease(file) {
@@ -187,6 +191,77 @@
     rootDefs.appendChild(node);
   }
 
+
+  // 官方的 processShape 会把渐变/图案/纯色分别注册到 <defs> 再让 path 去 url(#…) 引用；
+  // 这里同样做，只是按 id 缓存，避免重复生成。
+
+  // 轴对齐的 `gradientTransform`（只有缩放/平移）烘进坐标，不再让渲染器算矩阵：
+  // 旧 WebKit 对 radialGradient + matrix 的焦点/半径处理不一致，会整块不画。
+  // 非等比（椭圆）或带旋转/斜切时保留矩阵，避免把椭圆渐变烘成圆形。
+  function bakeGradientTransform(kind, spec) {
+    if (spec.gradientUnits !== 'userSpaceOnUse') return spec;
+    const m = /^matrix\(([^)]*)\)$/.exec(String(spec.gradientTransform || '').trim());
+    if (!m) return spec;
+    const a = m[1].split(/[\s,]+/).map(Number);
+    if (a.length < 6 || !a.every((v) => Number.isFinite(v))) return spec;
+    const A = a[0], B = a[1], C = a[2], D = a[3], E = a[4], F = a[5];
+    if (B || C || !A || !D) return spec;
+    if (Math.abs(Math.abs(A) - Math.abs(D)) / Math.max(Math.abs(A), Math.abs(D)) > 0.1) return spec;
+    // 缺省坐标不是 0（linear 默认 0%/100%、radial 默认 50%），不能按 0 烘。
+    if (kind === 3 ? (spec.cx === undefined || spec.cy === undefined || spec.r === undefined)
+      : (spec.x1 === undefined || spec.y1 === undefined || spec.x2 === undefined || spec.y2 === undefined)) return spec;
+    const out = Object.assign({}, spec);
+    delete out.gradientTransform;
+    const tx = (v) => Math.round((A * Number(v || 0) + E) * 1000) / 1000;
+    const ty = (v) => Math.round((D * Number(v || 0) + F) * 1000) / 1000;
+    if (kind === 3) {
+      out.cx = tx(spec.cx);
+      out.cy = ty(spec.cy);
+      out.fx = tx(spec.fx !== undefined ? spec.fx : spec.cx);
+      out.fy = ty(spec.fy !== undefined ? spec.fy : spec.cy);
+      out.r = Math.round(Number(spec.r || 0) * Math.sqrt(Math.abs(A * D)) * 1000) / 1000;
+      if (![out.cx, out.cy, out.fx, out.fy, out.r].every(Number.isFinite)) return spec;
+    } else {
+      out.x1 = tx(spec.x1);
+      out.y1 = ty(spec.y1);
+      out.x2 = tx(spec.x2);
+      out.y2 = ty(spec.y2);
+      if (![out.x1, out.y1, out.x2, out.y2].every(Number.isFinite)) return spec;
+    }
+    return out;
+  }
+  // 不透明渐变的平均色：作为同一条路径的纯色兜底。渐变解析不到时（旧内核 / 被摘掉的
+  // `<defs>`）画出来的是垫在下面的纯色（例：武器卡从米色变纯黄），兜底能保住主色。
+  function solidOfGradient(f) {
+    const stops = (f && f.sp) || [];
+    if (!stops.length) return null;
+    if (f['fill-opacity'] !== undefined && Number(f['fill-opacity']) < 0.999) return null;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (const s of stops) {
+      if (s['stop-opacity'] !== undefined && Number(s['stop-opacity']) < 0.999) return null;
+      const c = parseSolidColor(s['stop-color']);
+      if (!c) return null;
+      r += c[0]; g += c[1]; b += c[2]; n++;
+    }
+    if (!n) return null;
+    return 'rgb(' + Math.round(r / n) + ',' + Math.round(g / n) + ',' + Math.round(b / n) + ')';
+  }
+
+  // A zero-scale Flash gradient collapses to its final pad color; SVG engines disagree on singular matrices.
+  function collapsedGradient(f) {
+    if (!f || (f.tp !== 2 && f.tp !== 3) || (f.spreadMethod && f.spreadMethod !== 'pad')) return null;
+    const m = /^matrix\(([^)]*)\)$/.exec(String(f.gradientTransform || '').trim());
+    if (!m) return null;
+    const a = m[1].split(/[\s,]+/).map(Number);
+    if (a.length !== 6 || !a.every(Number.isFinite) || a.slice(0, 4).some(v => v !== 0)) return null;
+    const stops = f.sp || [];
+    const last = stops[stops.length - 1];
+    if (!last || !parseSolidColor(last['stop-color'])) return null;
+    const opacity = (f['fill-opacity'] === undefined ? 1 : Number(f['fill-opacity'])) *
+      (last['stop-opacity'] === undefined ? 1 : Number(last['stop-opacity']));
+    return Number.isFinite(opacity) ? { color: last['stop-color'], opacity } : null;
+  }
+
   function gradientNode(kind, spec, id) {
     const g = el(kind === 3 ? 'radialGradient' : 'linearGradient', { id });
     for (const k in spec) {
@@ -212,7 +287,7 @@
     const img = el('image');
     for (const k in spec.image || {}) {
       const v = spec.image[k];
-      if (k === 'xlink:href' || k === 'href') img.setAttributeNS(XLINK, 'href', BASE + v);
+      if (k === 'xlink:href' || k === 'href') img.setAttributeNS(XLINK, 'href', BASE + (BITMAP_ALIAS[v] || v));
       else img.setAttribute(k, v);
     }
     p.appendChild(img);
@@ -231,13 +306,25 @@
             path.setAttribute('fill', f.c || '#000000');
             if (f['fill-opacity'] !== undefined) path.setAttribute('fill-opacity', f['fill-opacity']);
           } else {
-            const id = 'f' + tag.id + ':' + seg.fi;
-            if (!hasDef(rootDefs, id)) {
-              addDef(rootDefs, id, f.tp === 3
-                ? gradientNode(3, f, id)
-                : f.tp === 2 ? gradientNode(2, f, id) : patternNode(f, id));
+            const collapsed = collapsedGradient(f);
+            if (collapsed) {
+              path.setAttribute('fill', collapsed.color);
+              if (collapsed.opacity !== 1) path.setAttribute('fill-opacity', collapsed.opacity);
+            } else {
+              const id = 'f' + tag.id + ':' + seg.fi;
+              const solid = solidOfGradient(f);
+              if (solid) {
+                const fb = el('path', { d: seg.da, fill: solid });
+                if (f['fill-opacity'] !== undefined) fb.setAttribute('fill-opacity', f['fill-opacity']);
+                g.appendChild(fb);
+              }
+              if (!hasDef(rootDefs, id)) {
+                addDef(rootDefs, id, f.tp === 3
+                  ? gradientNode(3, f, id)
+                  : f.tp === 2 ? gradientNode(2, f, id) : patternNode(f, id));
+              }
+              path.setAttribute('fill', 'url(#' + id + ')');
             }
-            path.setAttribute('fill', 'url(#' + id + ')');
           }
         }
       }
@@ -246,11 +333,17 @@
         if (l) {
           for (const k in l) if (typeof l[k] !== 'object') path.setAttribute(k, l[k]);
           if (l.fi) {
+            const solid = collapsedGradient(l.fi);
             const id = 'l' + tag.id + ':' + seg.ln;
-            if (!hasDef(rootDefs, id)) {
-              addDef(rootDefs, id, l.fi.tp === 3 ? gradientNode(3, l.fi, id) : gradientNode(2, l.fi, id));
+            if (solid) {
+              path.setAttribute('stroke', solid.color);
+              if (solid.opacity !== 1) path.setAttribute('stroke-opacity', solid.opacity);
+            } else {
+              if (!hasDef(rootDefs, id)) {
+                addDef(rootDefs, id, l.fi.tp === 3 ? gradientNode(3, l.fi, id) : gradientNode(2, l.fi, id));
+              }
+              path.setAttribute('stroke', 'url(#' + id + ')');
             }
-            path.setAttribute('stroke', 'url(#' + id + ')');
           }
           // 只有这段本来没有填充时才写 fill:none；无条件写会抹掉"既有填充又有描边"段落的填充。
           if (seg.fi === undefined || !(tag.Fs || [])[seg.fi]) path.setAttribute('fill', 'none');
@@ -1260,6 +1353,17 @@
   };
   /** 接管这一颗自己播：__playLock 期间静态策略不再冻它；holdAnim(false) 交回。 */
   MovieClip.prototype.holdAnim = function (on) { this.__playLock = on !== false; return this; };
+  MovieClip.prototype.destroy = function () {
+    const parent = this.parent;
+    if (!parent || !Array.isArray(parent.__attached)) return;
+    const at = parent.__attached.indexOf(this);
+    if (at < 0) return;
+    parent.__attached.splice(at, 1);
+    unregisterDeep(this);
+    if (this.g.parentNode) this.g.parentNode.removeChild(this.g);
+    this.parent = null;
+  };
+
   MovieClip.prototype.detachAll = function () {
     for (const c of this.__attached || []) {
       unregisterDeep(c);

@@ -306,9 +306,11 @@
     const label = '勇者已准备就绪：3个5级武技。';
     return { ok: true, hero, msg: label, label };
   }
+
+  // 勇者真化白值：武技/技能 真1~真4 ×1.2、真5 ×1.5；野球拳（12）不吃这档倍率（与 js/sim.js 同口径）。
   function trueBaseMul(level) {
     const lv = Math.max(1, Math.min(15, Math.floor(Number(level) || 1)));
-    return lv >= 15 ? 2 : lv >= 11 ? 1.5 : 1;
+    return lv >= 15 ? 1.5 : lv >= 11 ? 1.2 : 1;
   }
   // 野球拳（12）不吃真化白值倍率：与 js/sim.js 的 HERO_TRUE_BASE_SKIP_SKILLS 同口径。
   const TRUE_BASE_SKIP_SKILLS = new Set([12]);

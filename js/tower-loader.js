@@ -3,7 +3,6 @@
   'use strict';
   const CSS = 'css/tower.css';
   const SCRIPTS = [
-    'js/tower-rewards.js',
     'js/tower-data.js',
     'js/tower-hero.js',
     'js/tower.js',

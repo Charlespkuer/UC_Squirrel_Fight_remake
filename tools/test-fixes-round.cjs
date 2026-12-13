@@ -374,9 +374,10 @@ test('需求9b：有币时选择「放弃本局」→ 才真正结算失败', ()
   const rw = c.Tower.reportBattle('endless', live.attempt, false, 0);
   assert.ok(rw.retryable, '应当先进入可重试状态');
   const ticketsBefore = c.State.state().props[50] || 0;
+  live.score = 1250;
   const out = c.Tower.declineRetry();
   assert.ok(out.settled, '放弃时应当结算：' + JSON.stringify(out));
-  assert.ok(out.tickets > 0, '应当按层数发抽奖卷：' + out.tickets);
+  assert.equal(out.tickets, 1, '应当按积分发抽奖卷：' + out.tickets);
   assert.equal(c.State.state().props[50] || 0, ticketsBefore + out.tickets, '抽奖卷要真的入账');
   assert.ok(!c.Tower._debugRun('endless'), '放弃后对局结束');
 });
@@ -3301,8 +3302,8 @@ test('需求73：无尽主界面右上角显示「实际退出到手」的抽奖
   const info = T.endlessInfo().run;
   assert.ok(info, '应当有进行中的对局');
   assert.equal(info.layer, 6, '层数应当是 6');
-  assert.equal(info.ticketsIfSettle, Math.floor(6 / 10), '每累计通过 10 层才有 1 张');
-  assert.equal(info.ticketsIfSettle, 0, '第 6 层尚未达到 10 层');
+  assert.equal(info.ticketsIfSettle, 0, '不足 1000 分，累计满 1000 分才有 1 张');
+  assert.equal(info.ticketsIfSettle, 0, '第 6 层尚未达到 1000 分');
   assert.equal(info.ticketsOnExit, 0, '有 24 试炼币也不该进总额，实测 ' + info.ticketsOnExit);
   assert.equal(info.retryToken, 0, '开局没有铸币');
   /* 拿到铸币（E10 即时类）后总额要跟着涨 */
@@ -3314,8 +3315,9 @@ test('需求73：无尽主界面右上角显示「实际退出到手」的抽奖
   const tb = T._debugRun('endless');
   tb.layer = 26;
   tb.bestLayer = Math.max(Number(tb.bestLayer) || 0, 26);
-  assert.equal(T.endlessInfo().run.ticketsIfSettle, Math.floor(26 / 10), '换层后按最深通过层计算');
-  assert.ok(Math.floor(26 / 10) > Math.floor(6 / 10), '更深的层应当更多');
+  assert.equal(T.endlessInfo().run.ticketsIfSettle, 0, '只换层不增加积分');
+  tb.score = 2100;
+  assert.equal(T.endlessInfo().run.ticketsIfSettle, 2);
 
   /* ② 界面口径（2026-10 第八十四批用户口径更新）：
    *    标题下方那行「离场可得 +N 抽奖卷」早已去掉；**右上角那枚抽奖卷也一并去掉** ——
@@ -3345,21 +3347,21 @@ test('需求73：无尽主界面右上角显示「实际退出到手」的抽奖
   T._debugRun('endless').retryToken = 3;       // 铸币：1:1 折现
   const pv = T.previewSettleTickets();
   assert.equal(pv.layer, 6, '预览要对准当前层');
-  assert.equal(pv.layerTickets, Math.floor(6 / 10), '每累计通过 10 层 1 张');
+  assert.equal(pv.layerTickets, 0, '不足 1000 分，累计满 1000 分 1 张');
   assert.equal(pv.mintConverted, 0, '铸币不再按 1:1 折券');
-  assert.equal(pv.total, Math.floor(6 / 10), '3 枚铸币与 24 试炼币都不增加抽奖卷');
+  assert.equal(pv.total, 0, '3 枚铸币与 24 试炼币都不增加抽奖卷');
   const beforeTickets = Number(S.state().props[50] || 0);
   const ab = T.abandon('endless');
   assert.equal(ab.ok, true, '应当能放弃本局');
   assert.equal(Number(S.state().props[50] || 0) - beforeTickets, pv.total,
     '放弃本局实际到手应当等于预览的总额：' + pv.total + ' vs ' + (Number(S.state().props[50] || 0) - beforeTickets));
 });
-test('需求74：所有退出方式都按通过层数与累计额度发券（铸币 >10 再 +1；试炼币作废）', () => {
+test('需求74：所有退出方式都按积分与累计额度发券（铸币 >10 再 +1；试炼币作废）', () => {
   const c = setup();
   const T = c.Tower, S = c.State, TD = c.TowerData;
   const TICKET = 50;
   const COINS = 24, TOKENS = 5, LAYER = 36;
-  const LAYER_T = Math.floor(LAYER / 10);
+  const LAYER_T = Math.floor(3200 / 1000);
   const TOTAL = LAYER_T;
   const newRun = () => {
     S.newGame('r74' + Math.random());
@@ -3369,10 +3371,10 @@ test('需求74：所有退出方式都按通过层数与累计额度发券（铸
     T.startEndlessRun();
     T._debugSetEndlessLayer(LAYER);
     const r = T._debugRun('endless');
-    r.coins = COINS; r.retryToken = TOKENS; r.env = []; r.noEnvRoll = true;
+    r.score = 3200; r.coins = COINS; r.retryToken = TOKENS; r.env = []; r.noEnvRoll = true;
     return r;
   };
-  assert.equal(TOTAL, 3, '基准：通过 36 层发 3 张；5 枚铸币与 24 试炼币不增加');
+  assert.equal(TOTAL, 3, '基准：累计 3200 分发 3 张；5 枚铸币与 24 试炼币不增加');
 
   /* ① 放弃本局 */
   newRun();
@@ -4422,10 +4424,17 @@ test('需求95：本轮修复——C33 独立通道 / 锁技能生效 / 烙印�
   S.setWS('weapon', 6, 5);
   S.setWS('skill', 8, 5);
   assert.ok(T.addBuff(T._debugRun('endless'), 'C33').ok, '应当能拿到秘技通神');
-  /* 候选是「洗牌后取 3 个」，单次抽不到 8 是正常的（25% 概率）→ 多次采样再看集合。 */
-  const seen0 = new Set();
-  for (let i = 0; i < 60; i++) for (const x of T.pickCandidatesOf('skill')) seen0.add(x.id);
-  assert.ok(seen0.has(8), '候选里应当有刚学会的主动技 8：' + [...seen0].join(','));
+  function checkSkillCandidates() {
+    const math = vm.runInContext('Math', c), random = math.random;
+    try {
+      math.random = () => 0.999; // 保留原顺序，让 8 进入前三
+      const first = T.pickCandidatesOf('skill');
+      assert.ok(first.some(x => x.id === 8), '候选里应当有主动技 8');
+      math.random = () => 0;
+      assert.deepEqual(T.pickCandidatesOf('skill'), first, '同一次领取不重洗');
+    } finally { math.random = random; }
+  }
+  checkSkillCandidates();
   const picked = T.applyPickBuff('skill', 8);
   assert.ok(picked.ok, '选取应当成功：' + JSON.stringify(picked));
   const nx0 = T.nextBattle('endless');
@@ -4483,9 +4492,7 @@ test('需求95：本轮修复——C33 独立通道 / 锁技能生效 / 烙印�
   T.debugLoseBuff('C32');
   assert.equal(Object.keys(T._debugRun('endless').weaponBoost || {}).length, 0, '失去 C32 后 weaponBoost 应当清空');
   assert.ok(T.addBuff(T._debugRun('endless'), 'C33').ok, '应当能拿到秘技通神');
-  const seen5 = new Set();
-  for (let i = 0; i < 60; i++) for (const x of T.pickCandidatesOf('skill')) seen5.add(x.id);
-  assert.ok(seen5.has(8), '候选里应当有主动技 8：' + [...seen5].join(','));
+  checkSkillCandidates();
   assert.ok(T.applyPickBuff('skill', 8).ok, '选取技能应当成功');
   assert.ok(Object.keys(T._debugRun('endless').skillBoost || {}).length > 0, 'skillBoost 应当已登记');
   T.debugLoseBuff('C33');

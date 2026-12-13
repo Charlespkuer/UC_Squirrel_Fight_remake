@@ -1044,8 +1044,8 @@ async function checkConcurrentAssetLoad() {
   const flush = () => new Promise(resolve => setImmediate(resolve));
   const respond = (request, value, ok = true) => request.resolve({ ok, json: async () => value });
   const a = render.loadExtra('a.json'), sameA = render.loadExtra('a.json'), b = render.loadExtra('b.json');
-  assert.equal(requests.length, 3, '首次并发请求只能共用一组timeline/tags/textfields，不能建立多个Map互相覆盖');
-  for (const request of requests.slice()) respond(request,
+  assert.equal(requests.length, 5, '基础三包与两个页面包并行，同一页面包只请求一次');
+  for (const request of requests.filter(r => !r.url.endsWith('a.json') && !r.url.endsWith('b.json'))) respond(request,
     request.url.endsWith('tags.json') ? [{ id: 'base', tp: 2 }] : {});
   await flush();
   assert.equal(requests.filter(r => r.url.endsWith('a.json')).length, 1, '相同extra包的在途请求也应合并');
@@ -2573,7 +2573,7 @@ function checkFriendViewRound2() {
     '随机挑战开始要把刷新玩家次数归零，打完回来重新有 10 次');
   assert.match(ch, /resetRoster: \(\) => \{ randomCache = null;/, 'resetRoster 要清缓存');
   assert.match(css, /\.sf-friend-view\{[^}]*3182_0\.hd\.jpg/, '查看敌人背景要用主界面底图');
-  assert.ok(/const FRIEND_GEAR_ICON_DX = 2\.4;/.test(st)
+  assert.ok(/const FRIEND_GEAR_ICON_DX = 5\.4;/.test(st)
     && /slot\.setExtraTransform\('translate\(' \+ FRIEND_GEAR_ICON_DX/.test(st),
     '查看装备的图标块要整体右移一点（c1 局部平移）');
 }
@@ -2902,7 +2902,7 @@ function checkVillageBuildings() {
   const fr = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-fight.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
     /State\.building\('altar'\)/.test(main) && /const altarNum = rel\('num1'\)/.test(main) && /blankNames: \[\]/.test(main) &&
-    /showBuildingLevel/.test(vil) && /function openHatch\(/.test(vil) && /function openTeam\(/.test(vil) &&
+    /paintBuildingNumbers\(\)/.test(main) && /State\.building\('miracle'\)/.test(main) && /State\.building\('beast'\)/.test(main) && /function openHatch\(/.test(vil) && /function openTeam\(/.test(vil) &&
     /function openFeed\(/.test(vil) && /function openEvolve\(/.test(vil) &&
     /frame: 8, title: '幻兽牧场 · 孵化'/.test(vil) && /frame: 5, title: '幻兽牧场 · 喂养'/.test(vil) &&
     /function wireBeastChoose\(/.test(vil) && /State\.feedPet\(pet\.key, feedDraft\)/.test(vil) &&
@@ -3119,7 +3119,10 @@ function checkClassicPropUseFlow() {
     /setAttribute\('fill', '#000000'\)/.test(propUse) &&
     /'buy', \{ idle: 1, hover: 2 \}/.test(propUse) &&
     /paintVectorIcon\(c1, id\)/.test(propUse) && /openInfo: openInfo/.test(propUse) &&
-    /swapButtons\(right, cancel\)/.test(propUse) &&
+    /layoutActionButtons\(view, buy, cancel, 'buy'\)/.test(propUse) &&
+    /wireButton\(use,[\s\S]{0,400}?layoutActionButtons\(view, use, cancel, 'use'\)/.test(propUse) &&
+    /wireButton\(buy,[\s\S]{0,900}?layoutActionButtons\(view, buy, cancel, 'buy'\)/.test(propUse) &&
+    /clip\.__hitBox/.test(propUse) && !/svg\.getScreenCTM/.test(propUse) &&
     !/function setBuyDescription\(/.test(propUse) &&
     !/function applyBackpackLayout\(/.test(propUse) &&
     !/function paintBuyIdle\(/.test(propUse) &&

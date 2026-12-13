@@ -501,7 +501,7 @@
     State.rankSyncWeek();
     const board = State.rankBoard();
     const rows = (board.top || []).slice(0, 20);
-    const played = Math.max(0, Number(s.joinRankCount) || 0), limit = State.RANK_DAILY_LIMIT || 30;
+    const played = Math.max(0, Number(s.joinRankCount) || 0), limit = State.RANK_DAILY_LIMIT;
     const nextFee = State.rankFeeAt(played);
     const p = C().page('challenge', 'arena', '<div class="extra-rank-layout"><div class="extra-rank-self">' + sprite(30) +
       '<h2>天梯赛</h2>' +
@@ -509,14 +509,14 @@
       '<div class="extra-score">积分 <b>' + Math.max(0, Math.round(Number(s.integral) || 0)) + '</b></div>' +
       '<div class="extra-score">金杯 <b>' + Math.max(0, Number(s.goldCup) || 0) + '</b></div>' +
       '<div class="extra-score">赛区排名 <b>' + (board.me.rank > 0 ? board.me.rank : '-') + '</b></div>' +
-      '<p>今日已参赛 ' + played + ' / ' + limit + ' 场<br>' +
+      '<p>今日已参赛 ' + played + ' 场<br>' +
         (played >= limit ? '今日参赛次数已用完'
           : nextFee === 0 ? '本次免费，前' + (State.RANK_FREE_PLAYS || 10) + '场免费'
             : '本次消耗' + nextFee + '金松果') + '</p>' +
       button('开始匹配', 'rank-fight', 'small gold') + button('金杯商店', 'rank-shop', 'small') +
       '</div><div class="extra-rank-list"><h3>赛区榜</h3>' +
       rows.map((row) => '<div class="extra-rank-row ' + (row.mine ? 'mine' : '') + '"><span>' + row.rank + '</span><b>' + esc(row.name) + (row.mine ? '（你）' : '') + ' Lv' + (row.level || 1) + '</b><strong>' + row.score + '</strong></div>').join('') +
-      note('天梯赛每天最多 30 场：前 10 场免费，第 11-20 场每场 5 金松果，第 21-30 场每场 10 金松果。胜利 3 金杯、失败 1 金杯，获胜有 25% 概率额外抢 3 金杯（离线模拟）。积分每周一 0 点减半，人机同时回到 300 分；只有进入赛区前 30 名、并且超过至少一个人机，才能领取本周 50 金杯。') +
+      note('天梯赛每天不限场次，前 10 场免费，之后每 10 场单价依次为 10、20、30、40 金松果。胜利 3 金杯、失败 1 金杯，获胜有 25% 概率额外抢 3 金杯（离线模拟）。积分每周一 0 点减半，人机同时回到 300 分；只有进入赛区前 30 名、并且超过至少一个人机，才能领取本周 50 金杯。') +
       '</div></div>', { cls: 'extra-board rank-extra-board' });
     back(p, arena, '返回');
     on(p, 'rank-shop', () => rankShop(0));
@@ -526,7 +526,7 @@
     });
     match.disabled = s.joinRankCount >= limit || !!rankAttempt;
   }
-  // 天梯赛报名费（原版客户端 alertRank 口径：1-10 免费、11-20 每场 5、21-30 每场 10）。
+  // 天梯赛报名费由 State 统一计算。
   function rankFeeNow(s) { return State.rankFeeAt(s && s.joinRankCount); }
   let rankPrepPending = false;
   /* 【经典天梯流程】对齐原版 alertRank（:23720）+ beforeRank（:18149）：点「开始比赛」→ 首次 / 免费场
@@ -539,14 +539,14 @@
     if (rankAttempt || rankPrepPending) return;
     State.tickEnergy();
     if (s.level < 30) { alert('天梯赛需要达到30级。'); return; }
-    const dailyLimit = State.RANK_DAILY_LIMIT || 30;
+    const dailyLimit = State.RANK_DAILY_LIMIT;
     if (s.joinRankCount >= dailyLimit) { alert('今天已经参加' + dailyLimit + '场，明天再来吧！'); return; }
     const fee = rankFeeNow(s);
     if (s.goldPoint < fee) { alert('金松果不足：本场需要 ' + fee + ' 个金松果。'); return; }
     if (!o.confirmed && (s.joinRankCount === 0 || s.joinRankCount > 9)) {
       const text = s.joinRankCount === 0
-        ? '每天前10场免费；第11-20场每场扣除5金松果，第21-30场每场扣除10金松果。\n今日已赛 0/' + dailyLimit + '。'
-        : '本日免费场已打完，本场将扣除' + fee + '金松果。\n今日已赛 ' + s.joinRankCount + '/' + dailyLimit + '。';
+        ? '每天前10场免费；之后每10场单价依次为10、20、30、40金松果。\n今日已赛 0 场。'
+        : '本日免费场已打完，本场将扣除' + fee + '金松果。\n今日已赛 ' + s.joinRankCount + ' 场。';
       /* 经典模式用原版二次确认 4421（确定/取消是原版矢量按钮 + 烤进画稿的字），不手搓绿色 DOM 键；
        * 现代界面没有这套素材，仍走 C().modal。 */
       if (window.SfChallenge && SfChallenge.openOriginalConfirm
@@ -632,7 +632,7 @@
       if (rankAttempt) return;
       State.tickEnergy();
       if (s.level < 30) { alert('\u5929\u68af\u8d5b\u9700\u8981\u8fbe\u523030\u7ea7\u3002'); return; }
-      const dailyLimit = State.RANK_DAILY_LIMIT || 30;
+      const dailyLimit = State.RANK_DAILY_LIMIT;
       if (s.joinRankCount >= dailyLimit) { alert('\u4eca\u5929\u5df2\u7ecf\u53c2\u52a0' + dailyLimit + '\u573a\uff0c\u660e\u5929\u518d\u6765\u5427\uff01'); return; }
       const fee = State.rankFeeAt(s.joinRankCount);
       if (s.goldPoint < fee) { alert('\u91d1\u677e\u679c\u4e0d\u8db3\uff1a\u672c\u573a\u9700\u8981 ' + fee + ' \u4e2a\u91d1\u677e\u679c\u3002'); return; }
@@ -767,7 +767,7 @@
    *（超级大力/敏捷/速度/经验丸，见 gamedict 41~44）。 */
   const SUPER_PILLS = [41, 42, 43, 44];
   const SUPER_PILL_CHANCE = 0.05;
-  const prizes = [
+  const basePrizes = [
     { id: 22, count: 10, label: '\u6b66\u5668\u5377\u8f74 \u00d710' }, { id: 21, count: 10, label: '\u6280\u80fd\u5377\u8f74 \u00d710' },
     { id: 26, count: 3, label: '\u84dd\u8272\u788e\u7247 \u00d73' }, { id: 15, exp: 50, label: '\u7ecf\u9a8c +50' },
     { id: 15, exp: 100, label: '\u7ecf\u9a8c +100' }, { id: 8, gold: 40, label: '\u91d1\u677e\u679c +40' },
@@ -779,6 +779,22 @@
      * 抽中时结算弹窗会写明拿到了哪一枚（高级那档带「（高级！）」后缀）。 */
     { id: 7, pills: 1, superChance: SUPER_PILL_CHANCE, label: '\u968f\u673a\u836f\u4e38 \u00d71' }, { id: 36, count: 2, label: '\u82f1\u96c4\u5e16 \u00d72' },
   ];
+  const LOTTERY_ROTATION = Object.freeze([
+    Object.freeze({ id: 36, count: 2, label: '英雄帖 ×2' }),
+    Object.freeze({ id: 39, count: 2, label: '勇气徽章 ×2' }),
+    Object.freeze({ id: 82, count: 2, label: '召唤证 ×2' }),
+  ]);
+  function lotteryPrizesForDate(date) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ''));
+    if (!match) throw new Error('抽奖日期无效');
+    const day = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    if (new Date(day).toISOString().slice(0, 10) !== date) throw new Error('抽奖日期无效');
+    const offset = Math.floor((day - Date.UTC(2026, 11, 10)) / 86400000);
+    const index = ((offset % LOTTERY_ROTATION.length) + LOTTERY_ROTATION.length) % LOTTERY_ROTATION.length;
+    const table = basePrizes.slice();
+    table[9] = LOTTERY_ROTATION[index];
+    return table;
+  }
   let spinning = false, lotteryVersion = 0, lotteryBackPage = null;
   /** 经典抽奖统一图标：金松果（8）用经典道具页那颗金松果，不再用现代 prop-8。 */
   const lotteryIcon = (id) => (Number(id) === 8 && C().goldIcon) ? C().goldIcon() : C().icon('prop', id);
@@ -827,6 +843,7 @@
   function lottery() {
     // 奖励在动画之前已经结算；重开这一页会 dismiss 那个动画，它挂着的 pending timer 不能锁住新页面的控件。
     const version = ++lotteryVersion;
+    const drawDay = State.localDate(), prizes = lotteryPrizesForDate(drawDay);
     spinning = false;
     // 上次打开时挂在页面上的原版 3911 返回键视图：重开前先收掉，别让它在播放表里空转。
     if (lotteryBackPage && C().destroyClassicBack) {
@@ -930,6 +947,7 @@
     const spin = on(p, 'lottery-spin', () => {
       if (version !== lotteryVersion || !p.isConnected || spinning) return;
       refreshLotteryDay();
+      if (drawDay !== State.localDate()) return lottery();
       if (!affordable(1)) { alert('\u91d1\u677e\u679c\u4e0d\u8db320\u4e14\u6ca1\u6709\u62bd\u5956\u5377\uff0c\u660e\u5929\u8fd8\u6709\u4e00\u6b21\u514d\u8d39\u673a\u4f1a\u3002'); return; }
       spinning = true; setBusy(true);
       const got = settleOne();
@@ -945,26 +963,40 @@
     const spin10 = on(p, 'lottery-spin10', () => {
       if (version !== lotteryVersion || !p.isConnected || spinning) return;
       refreshLotteryDay();
+      if (drawDay !== State.localDate()) return lottery();
       if (!affordable(10)) {
         alert('\u8fde\u62bd 10 \u6b21\u9700\u8981 10 \u6b21\u7684\u8d44\u6e90\uff1a\u4eca\u65e5\u514d\u8d39 ' + Math.max(0, s.lotteryFree || 0) +
           ' \u6b21 + \u62bd\u5956\u5377 ' + Math.max(0, s.props[TICKET] || 0) + ' \u5f20 + \u91d1\u677e\u679c ' +
           Math.max(0, s.goldPoint) + '\uff08\u6bcf\u6b21 20\uff09\u3002');
         return;
       }
-      spinning = true; setBusy(true);
-      const got = [];
-      for (let i = 0; i < 10; i++) got.push(settleOne());
-      State.save();
-      animateThen(24, () => {
-        afterDraw();
-        const cells = got.map((g) => '<div class="extra-prize won">' + lotteryIcon(g.icon) +
-          '<span>' + g.label + '</span></div>').join('');
-        const ups = [];
-        for (const g of got) if (g.ups && g.ups.length) ups.push.apply(ups, g.ups);
-        const winTen = C().modal('\u8fde\u62bd 10 \u6b21', '<div class="extra-lottery-win grid"><div class="lottery-result-grid">' +
-          cells + '</div></div>' + C().upsHtml(ups), [{ label: '\u786e\u5b9a' }], { small: true });
-        normalizePrizeArt(winTen && winTen.element);
-      });
+      function quote() {
+        const free = Math.min(10, Math.max(0, s.lotteryFree || 0));
+        const tickets = Math.min(10 - free, Math.max(0, s.props[TICKET] || 0));
+        return '免费 ' + free + ' 次，抽奖卷 ' + tickets + ' 张，金松果 ' + ((10 - free - tickets) * 20) + ' 个';
+      }
+      const payment = quote();
+      C().modal('确认连抽 10 次', '<p>' + payment + '</p>', [
+        { label: '取消', muted: true },
+        { label: '确定', primary: true, run: () => {
+          if (version !== lotteryVersion || !p.isConnected || spinning || State.state() !== s) return;
+          if (drawDay !== State.localDate() || quote() !== payment || !affordable(10)) return lottery();
+          spinning = true; setBusy(true);
+          const got = [];
+          for (let i = 0; i < 10; i++) got.push(settleOne());
+          State.save();
+          animateThen(24, () => {
+            afterDraw();
+            const cells = got.map((g) => '<div class="extra-prize won">' + lotteryIcon(g.icon) +
+              '<span>' + g.label + '</span></div>').join('');
+            const ups = [];
+            for (const g of got) if (g.ups && g.ups.length) ups.push.apply(ups, g.ups);
+            const winTen = C().modal('\u8fde\u62bd 10 \u6b21', '<div class="extra-lottery-win grid"><div class="lottery-result-grid">' +
+              cells + '</div></div>' + C().upsHtml(ups), [{ label: '\u786e\u5b9a' }], { small: true });
+            normalizePrizeArt(winTen && winTen.element);
+          });
+        } },
+      ], { small: true });
     });
     spin10.disabled = spinning;
   }
@@ -1363,7 +1395,7 @@
   }
 
   window.ClassicExtras = {
-    payArenaEntry, arena, startArenaCompete, chooseArena, startRankFlow, rank, rankShop: (pg, origin) => rankShop(pg || 0, origin), rankGoodsList, rankBuy, rankLimitInfo, rankMatch, lottery, refreshTickets, master, toplist, vip, lotteryPrizes: prizes,
+    payArenaEntry, arena, startArenaCompete, chooseArena, startRankFlow, rank, rankShop: (pg, origin) => rankShop(pg || 0, origin), rankGoodsList, rankBuy, rankLimitInfo, rankMatch, lottery, refreshTickets, master, toplist, vip, get lotteryPrizes() { return lotteryPrizesForDate(State.localDate()); },
     claimTribute, tributeStatus,
     /* 竞技场赛事页（js/ssfight/ui-challenge.js 的 match 子页）要用这两个：
      * 当前这轮的赛事快照，以及「打下一场」的入口。 */

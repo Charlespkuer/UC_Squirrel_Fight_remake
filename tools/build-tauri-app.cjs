@@ -72,6 +72,16 @@ const WEB_ITEMS = ['css', 'js', 'images', 'audio'];
  * 写死的 VERSION_FALLBACK（用户 2026-10 回报：安卓玩家看到的还是 1.0.4）。 */
 const WEB_VERSION_FILE = 'scripts/version.json';
 const WEB_STAMP = path.join(WEB_OUT, 'BUILD.txt');
+const WEB_EXCLUDE = new Set([
+  'images/ssfight/ui/tags-fight.json', 'images/ssfight/ui/symbol-index.json',
+  'images/ssfight/ui/textfields-index.json', 'images/ssfight/ui/elements.json',
+  'images/ssfight/ui/bitmap/7691_0.hd.jpg', 'images/ssfight/ui/bitmap/3860_0.hd.jpg',
+]);
+function includeWebFile(rel) {
+  const name = rel.replace(/\\/g, '/');
+  return !WEB_EXCLUDE.has(name) && !/(^|\/)AGENTS\.md$/.test(name)
+    && !/^images\/ssfight\/ui\/[^/]*manifest\.json$/.test(name);
+}
 
 /** 快照要**所有**文件（不能用文件末尾那个 walk：它只认 exe/msi/dmg 这类产物）。 */
 function webWalk(dir, base = dir, acc = []) {
@@ -92,18 +102,19 @@ function webFingerprint() {
     if (!fs.existsSync(src)) continue;
     if (fs.statSync(src).isDirectory()) {
       for (const rel of webWalk(src).sort()) {
+        if (!includeWebFile(item + '/' + rel)) continue;
         const full = path.join(src, rel);
         const size = fs.statSync(full).size;
         files++;
         bytes += size;
-        if (/\.(html|css|js)$/i.test(rel)) hash.update(rel).update(fs.readFileSync(full));
+        hash.update(item + '/' + rel + '\0').update(fs.readFileSync(full));
       }
     } else {
       const size = fs.statSync(src).size;
       files++;
       bytes += size;
       /* 版本号也要算进指纹：只改版本、不改前端时，`--check` 也得判「快照过期」。 */
-      if (/\.(html|css|js)$/i.test(item) || item === WEB_VERSION_FILE) hash.update(item).update(fs.readFileSync(src));
+      hash.update(item + '\0').update(fs.readFileSync(src));
     }
   }
   return { hash: hash.digest('hex').slice(0, 16), files, bytes };
@@ -182,9 +193,6 @@ function buildWebSnapshot(checkOnly) {
     if (!fs.existsSync(src)) { console.warn('跳过（不存在）: ' + item); continue; }
     copyRecursive(src, path.join(WEB_OUT, item));
   }
-  /* 战斗整包只作生成器 / 测试 oracle；运行时用 core + 本场动作包，发布快照不带 8.9 MB 整包。 */
-  const wholeFight = path.join(WEB_OUT, 'images/ssfight/ui/tags-fight.json');
-  if (fs.existsSync(wholeFight)) fs.unlinkSync(wholeFight);
   let size = 0;
   const files = webWalk(WEB_OUT);
   for (const rel of files) size += fs.statSync(path.join(WEB_OUT, rel)).size;
@@ -209,6 +217,7 @@ function copyRecursive(src, dest) {
     fs.mkdirSync(dest, { recursive: true });
     for (const name of fs.readdirSync(src)) copyRecursive(path.join(src, name), path.join(dest, name));
   } else {
+    if (!includeWebFile(path.relative(ROOT, src))) return;
     fs.copyFileSync(src, dest);
   }
 }

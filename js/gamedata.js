@@ -403,6 +403,8 @@
     [21, '小恶魔', 1, 10, 5, 9], [22, '大嘴恶花', 1, 10, 5, 11], [23, '哈拉兽', 2, 20, 8, 3], [24, '异星人', 2, 20, 8, 9],
     [25, '哇哇', 2, 20, 8, 11], [26, '铁嘴蜂', 3, 30, 15, 3], [27, '铃音海豚', 3, 30, 15, 5], [28, '招财熊猫', 3, 30, 15, 10],
     [29, '稻草人', 3, 30, 15, 6], [30, '酷法', 3, 30, 15, 7], [31, '神灯', 4, 40, 24, 3], [32, '仙玲', 4, 40, 24, 10],
+    [33, '冰融火山', 3, 30, 15, 9], [34, '独角蜥龙', 3, 30, 15, 11], [35, '毒龙蛇', 3, 30, 15, 12],
+    [36, '悠拉', 4, 40, 24, 5], [37, '花仙子', 4, 40, 24, 4], [38, '毒炎怪', 4, 40, 24, 12], [39, '巨石怪', 4, 40, 24, 1],
   ].map(([id, name, grade, maxLevel, leadership, skillId]) => ({ id, name, grade, maxLevel, leadership, skillId }));
   /* 原版 `petsSkills`（MainMovie.as:19148）逐行抄下来的显示字段。
    * 数值表（`松鼠数据表.xlsx` 的「幻兽技能」页）最后两列是 **X 的初始值 / 每级成长值**，
@@ -412,16 +414,17 @@
     /* id: { serie, kind, base, step, percent, trigger(固定几率；null = 用 X), maxTimes,
      *       onAction / onFakeDie / passive, hpBelow } */
     1: { serie: '破坏', kind: 'damage', base: 24, step: 4, percent: false, trigger: 30, maxTimes: 1, onAction: true },
-    2: { serie: '破坏', kind: 'damage', base: 24, step: 4, percent: false, trigger: null, maxTimes: 1, onFakeDie: true },
+    2: { serie: '破坏', kind: 'damage', base: 24, step: 4, percent: false, trigger: null, maxTimes: 1, onFakeDie: true, duplicateOnce: true },
     3: { serie: '破坏', kind: 'rage', base: 12, step: 2, percent: true, trigger: null, maxTimes: -1, passive: true },
-    4: { serie: '神圣', kind: 'healPct', base: 10.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onFakeDie: true },
+    4: { serie: '神圣', kind: 'healPct', base: 10.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onFakeDie: true, duplicateOnce: true },
     5: { serie: '神圣', kind: 'dodgeHeal', base: 11.5, step: 1.5, percent: false, trigger: null, maxTimes: -1, passive: true },
-    6: { serie: '诅咒', kind: 'healCut', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true },
-    7: { serie: '诅咒', kind: 'weak', base: 11, step: 1, percent: true, trigger: 35, maxTimes: 1, onAction: true },
+    6: { serie: '诅咒', kind: 'healCut', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true, duplicateOnce: true },
+    7: { serie: '诅咒', kind: 'weak', base: 11, step: 1, percent: true, trigger: 35, maxTimes: 1, onAction: true, duplicateOnce: true },
     8: { serie: '诅咒', kind: 'seal', base: 9.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true },
     9: { serie: '破坏', kind: 'nextCrit', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true },
     10: { serie: '神圣', kind: 'cleanse', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true, hpBelow: 0.5 },
-    11: { serie: '诅咒', kind: 'dotPlus', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true },
+    12: { serie: '诅咒', kind: 'petPoison', base: 26, step: 1, percent: false, trigger: 30, maxTimes: 1, onAction: true },
+    11: { serie: '诅咒', kind: 'dotPlus', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true, duplicateOnce: true },
   };
   const PET_SKILLS = {
     1: { name: '奋力一击', remark: '己方行动时30%几率发动，命中后直接减少对手X点血量', levelupRemark: '减少血量提高至X' },
@@ -434,10 +437,14 @@
     8: { name: '整蛊专家', remark: '行动时有X%几率封锁对手一个武器或技能', levelupRemark: '触发几率提高至X%' },
     9: { name: '打兴奋剂', remark: '行动时有X%几率使下一次攻击必定暴击', levelupRemark: '触发几率提高至X%' },
     10: { name: '油光满面', remark: '血量低于50%时，每次行动有X%几率移除自身负面效果', levelupRemark: '触发几率提高至X%' },
+    12: { name: '绝命毒师', remark: '行动时有30%几率令对手每次行动扣除X点血量，持续4回合，无法解除', levelupRemark: '每次扣除血量提高至X点' },
     11: { name: '张牙舞爪', remark: '行动时有X%几率使对手的持续负面效果多持续1回合', levelupRemark: '触发几率提高至X%' },
   };
   for (const [id, rule] of Object.entries(PET_SKILL_RULES)) {
-    if (PET_SKILLS[id]) Object.assign(PET_SKILLS[id], rule);
+    if (!PET_SKILLS[id]) continue;
+    Object.assign(PET_SKILLS[id], rule);
+    // `duplicateOnce`：多只相同幻兽不会让这个效果再次触发；3 / 5 是持续被动，不能补这句话。
+    if (rule.duplicateOnce) PET_SKILLS[id].remark += '（携带多只相同幻兽时，单局不会重复触发）';
   }
   /** 幻兽技能在当前等级下的 X（伤害点 / 回血点 / 百分比）。 */
   function petSkillValue(id, level) {
@@ -459,6 +466,17 @@
   }
   const PET_GRADE_EXP = { 1: 1000, 2: 2000, 3: 5000, 4: 10000, 5: 20000 };
   const PET_GRADE_COST = { 2: 50, 3: 100, 4: 200, 5: 500 };
+
+  // 每位真人徒弟的每日日供上限；服务端结算与客户端展示共用这一份。
+  const APPRENTICE_TRIBUTE_EXP_CAP = 800;
+  const APPRENTICE_TRIBUTE_GOLD_CAP = 300;
+  const APPRENTICE_TRIBUTE_TOTAL_EXP_CAP = 1000;
+  const APPRENTICE_TRIBUTE_TOTAL_GOLD_CAP = 400;
+  const DAILY_ECONOMY_V2_FROM = '2026-12-15';
+  function dailyEconomyV2(date) { return String(date || '') >= DAILY_ECONOMY_V2_FROM; }
+  function apprenticeTributeTotalCaps(date) {
+    return dailyEconomyV2(date) ? { exp: 1000, gold: 400 } : { exp: 1500, gold: 600 };
+  }
 
   const NEW_PLAYER = {
     name: '', level: 1, exp: 0, power: 5, agility: 5, speed: 4, maxHp: 40,
@@ -1322,7 +1340,7 @@
     STAGE_USE_LEVEL_MODEL, STAGE_LEVEL_BAND, STAGE_ROLE_STAT, STAGE_ROLE_HP, STAGE_REGULAR_MUL, SUPER_HP_MUL, SUPER_TYPE_SCALE, STAGE_TYPE_SCALE, STAGE_CAL, stageCal, STAGE_PLAYER_CURVE,
     RARE_GEAR_SET_IDS, REGULAR_BLACK_SET_IDS, registerHiddenGear,
     trueLevel, trueSkillValue, trueSkillStep, trueSkillRow, TRUE_SKILL_TABLE, TRUE_SKILL_5, TRUE_SKILL_MAX, TRUE_WEAPON_BONUS, trueWeaponBonus, TRUE_WEAPON_GLOW, trueWeaponGlow, weaponMedianBase,
-    stageTargetLevel, stagePlayerStat, stagePlayerHp, stageTypeScale, CHALLENGE_DAILY_STAT_STEP, challengeDailyMul, challengeDailyScale, stageFoe, STAGE_FRAGMENT, STAGE_FRAGMENT_MUL, stageFragmentChance, stageChallengeFragmentChance, stageFragmentCount, BLUE_SHARD_DROP_MUL, stageNpcHp, stageNpcExp, stageNpcStats, AI_NAMES, NEW_PLAYER, ARENA_TITLES, GEAR_BASE, GEAR_BASE_ATTR, BLACK_GEAR_SETS, BLACK_SHARD_SET, BLACK_CARD_ID, BLACK_BOX_ID, registerBlackGear, applyPropRemarkFixes, CONVERT_SHARD_ID, CONVERT_SHARD_NAME, CONVERT_SHARD_COST, CONVERT_FRUIT_ID, CONVERT_PILLS, registerLadderShard, EXTRA_RANK_GOODS, registerRankGoods, LEVEL_GIFT_SMALL, LEVEL_GIFT_BIG, LEVEL_GIFT_RARE, levelGift, GIFT_PACK_BOOST, giftPackPrize,
+    stageTargetLevel, stagePlayerStat, stagePlayerHp, stageTypeScale, CHALLENGE_DAILY_STAT_STEP, challengeDailyMul, challengeDailyScale, stageFoe, STAGE_FRAGMENT, STAGE_FRAGMENT_MUL, stageFragmentChance, stageChallengeFragmentChance, stageFragmentCount, BLUE_SHARD_DROP_MUL, stageNpcHp, stageNpcExp, stageNpcStats, AI_NAMES, NEW_PLAYER, APPRENTICE_TRIBUTE_EXP_CAP, APPRENTICE_TRIBUTE_GOLD_CAP, APPRENTICE_TRIBUTE_TOTAL_EXP_CAP, APPRENTICE_TRIBUTE_TOTAL_GOLD_CAP, DAILY_ECONOMY_V2_FROM, dailyEconomyV2, apprenticeTributeTotalCaps, ARENA_TITLES, GEAR_BASE, GEAR_BASE_ATTR, BLACK_GEAR_SETS, BLACK_SHARD_SET, BLACK_CARD_ID, BLACK_BOX_ID, registerBlackGear, applyPropRemarkFixes, CONVERT_SHARD_ID, CONVERT_SHARD_NAME, CONVERT_SHARD_COST, CONVERT_FRUIT_ID, CONVERT_PILLS, registerLadderShard, EXTRA_RANK_GOODS, registerRankGoods, LEVEL_GIFT_SMALL, LEVEL_GIFT_BIG, LEVEL_GIFT_RARE, levelGift, GIFT_PACK_BOOST, giftPackPrize,
     PETS, PET_SKILLS, PET_SKILL_RULES, petSkillValue, petSkillTrigger, petSkillInfo, PET_GRADE_EXP, PET_GRADE_COST,
     SET_BONUS, SET_BONUS_TIER_MUL, SET_BONUS_GLOBAL_MUL, SET_BONUS_HP_MUL, SET_BONUS_FAMILY_FLOOR,
     SET_BONUS_RAW_KEYS, SET_BONUS_ATTR_KEYS, setBonusTable, setBonusTierMul, setBonusScale, setBonusText };

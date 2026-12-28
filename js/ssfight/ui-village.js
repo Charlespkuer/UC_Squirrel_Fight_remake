@@ -122,6 +122,18 @@
     host.__petArtView = null;
     host.innerHTML = '<span class="loading">…</span>';
     try {
+      const id = Number(pet.id);
+      if (Number.isInteger(id) && id >= 33 && id <= 39) {
+        const img = new Image();
+        img.alt = pet.name;
+        img.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain';
+        img.src = 'images/ssfight/hd-pets/' + id + '.svg';
+        await img.decode();
+        if (seq !== host.__petArtSeq || !host.isConnected) return false;
+        host.replaceChildren(img);
+        host.classList.add('ready');
+        return true;
+      }
       const v = await SfRender.mountSymbol(host, '4280', { frame: Math.max(1, Number(pet.id) || 1), label: '幻兽' });
       if (seq !== host.__petArtSeq || !host.isConnected) { try { v.destroy(); } catch (e) {} return false; }
       host.__petArtView = v;
@@ -141,6 +153,7 @@
       host.classList.add('ready');
       return true;
     } catch (e) {
+      if (seq !== host.__petArtSeq) return false;
       host.innerHTML = '';
       if (window.__errs) window.__errs.push('pet art: ' + (e && e.message));
       return false;
@@ -676,7 +689,7 @@
     if (t) {
       t.setText(clipOf(view, 'text11'), '孵化点：' + (Number((State.state() || {}).hatchPoint) || 0));
       t.setText(clipOf(view, 'page'), beastPage + '/' + pageCount);
-      t.setText(clipOf(view, 'text12'), list.length ? '格子 ' + list.length + '/' + cap : '还没有召唤兽，快去孵化吧！');
+      t.setText(clipOf(view, 'text12'), list.length ? '' : '还没有召唤兽，快去孵化吧！');
     }
     for (let i = 1; i <= 6; i++) {
       const idx = start + i - 1;

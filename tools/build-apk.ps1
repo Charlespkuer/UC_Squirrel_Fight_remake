@@ -16,7 +16,7 @@
   硬前提是仓库路径为**纯 ASCII**；含中文会让 NDK 的 linker 收到乱码路径，见下面第 1 条。
 
   依赖（本机现有布局，路径可用参数覆盖）：
-    JDK 17     E:\Android\jdk-17.0.20.1+1
+    JDK 17     E:\Android\sdk\jdk17\jdk-17.0.21.1+2
     Android SDK E:\Android\sdk（platform-tools / platforms;android-35+36 / build-tools;35.0.0 / ndk;27.0.12077973）
 #>
 [CmdletBinding()]
@@ -24,7 +24,7 @@ param(
   [ValidateSet('x86_64','arm64-v8a','armeabi-v7a','x86')]
   [string]$Abi = 'x86_64',
   [switch]$Release,
-  [string]$Jdk = 'E:\Android\jdk-17.0.20.1+1',
+  [string]$Jdk = 'E:\Android\sdk\jdk17\jdk-17.0.21.1+2',
   [string]$Sdk = 'E:\Android\sdk',
   [string]$SourceRepo = '',                       # 默认 = 本脚本上一层的仓库根（下面补）
   [switch]$SkipSyncStaging,

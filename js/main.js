@@ -351,6 +351,7 @@
     return volume;
   }
   function applyVolume() {
+    if (window.SfSfx) window.SfSfx.syncVolume();
     const base = BASE_VOLUME * volume;
     if (bgm) {
       /* iOS Safari 会忽略 `HTMLMediaElement.volume`（读取永远是 1），真正能静音的是
@@ -509,6 +510,7 @@
      * 存档 flush / 自动导出仍由 MainActivity.onPause 照常调用，这里不拦。 */
     if (backgroundRunOn()) return;
     bgSuspended = true;
+    if (window.SfSfx) window.SfSfx.stopAll();
     try { if (bgm) bgm.pause(); } catch (e) {}
     try { if (fightBgm) fightBgm.pause(); } catch (e) {}
   }
@@ -567,7 +569,7 @@
     setAudioBlocked(true);
     if (audioUnlockArmed) return;
     audioUnlockArmed = true;
-    const events = ['pointerdown', 'keydown', 'touchstart'];
+    const events = ['pointerdown', 'pointerup', 'keydown', 'touchstart', 'touchend', 'click'];
     const retry = () => {
       audioUnlockArmed = false;
       for (const name of events) window.removeEventListener(name, retry, true);
@@ -1376,6 +1378,7 @@
     // 取消静音时若滑块停在 0，恢复到默认音量
     if (!muted && volume <= 0) volume = clampVolume(localStorage.getItem('ssdz_music_volume')) || 1;
     persistSettings({ volume: volume, muted: muted });
+    applyVolume();
     playBgm(mode === 'battle' ? 'fight' : 'main');
   }
   function setHomeFps(fps) {

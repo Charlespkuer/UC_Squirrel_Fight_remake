@@ -619,15 +619,15 @@ test('存档往返：剧情「只播一次」的记账与剧情模式开关必�
   assert.equal(S.state().tower.retry, null, '坏掉的 retry（层号 0）当作没有');
 });
 
-test('每日任务种类够多（15 种挑 4 条，不含卖出），计数器覆盖全部任务', () => {
+test('每日任务种类够多（15 种挑 3 条，不含卖出），计数器覆盖全部任务', () => {
   const g = game(), S = g.State, s = S.state();
   assert.equal(S.QUEST_TYPES.length, 15, '15 种任务');
   const keys = S.QUEST_TYPES.map((t) => t.key);
   assert.equal(new Set(keys).size, 15, 'key 不重复');
   assert.ok(!keys.includes('sell'), '每日任务不再包含卖出');
   const list = S.questStatus();
-  assert.equal(list.length, 4, '每天 4 条');
-  assert.equal(new Set(list.map((q) => q.key)).size, 4, '同一天不重复抽同一种');
+  assert.equal(list.length, 3, '每天 3 条');
+  assert.equal(new Set(list.map((q) => q.key)).size, 3, '同一天不重复抽同一种');
   for (const key of keys) assert.ok(key in s.dailyCounters, '计数器覆盖 ' + key);
   for (const q of list) assert.ok(q.need > 0 && q.name && !q.name.includes('{n}'), '任务文案要填好目标：' + q.name);
 });
@@ -640,9 +640,9 @@ test('每日任务计数：合成/融合装备、宝石、使用/购买道具、
   s.props[24] = 20; s.goldPoint = 1000;
   assert.equal(S.composeGear(24).ok, true);
   assert.equal(c('merge'), 1, '碎片合成装备要计入 merge');
-  // 装备回收价按品质分档：白 55-60 / 绿 60-65 / 蓝 65-70 / 紫 90-110 / 橙 180-220
+  // 装备回收价按品质分档：白 35-40 / 绿 45-50 / 蓝 55-60 / 紫 95-105 / 橙 190-210
   // （回归：gearQuality 曾被同名的「按 id 取品质」函数顶掉，紫装一路掉到 55-60）
-  const SELL_RANGE = [[55, 60], [60, 65], [65, 70], [90, 110], [180, 220]];
+  const SELL_RANGE = [[35, 40], [45, 50], [55, 60], [95, 105], [190, 210]];
   for (let q = 0; q <= 4; q++) {
     const [lo, hi] = S.gearSellRange(q);
     assert.equal(lo, SELL_RANGE[q][0], '第 ' + q + ' 档下限');
@@ -764,6 +764,19 @@ test('连续登录：第1天100，每多一天+10，150封顶；附加奖励按�
   assert.equal(new Set(ids).size, 7, '连续七天应轮换到七种不同附加道具');
   assert.deepEqual([...new Set(ids)].sort((a, b) => a - b), [23, 36, 39, 41, 42, 43, 82],
     '轮换池只能是挑战书/英雄帖/勇气徽章/召唤证/三种超级药丸');
+
+  const boundary = game();
+  boundary.advance(new Date(2026, 11, 14, 12, 0).getTime() - new Date(2026, 8, 23, 23, 55).getTime());
+  assert.equal(boundary.State.dailyStatus().date, '2026-12-14');
+  assert.equal(boundary.State.dailyStatus().gold, 100, '12 月 14 日仍按旧曲线');
+  const future = game();
+  future.advance(new Date(2026, 11, 15, 12, 0).getTime() - new Date(2026, 8, 23, 23, 55).getTime());
+  for (let n = 1; n <= 12; n++) {
+    if (n > 1) future.advance(day);
+    const d = future.State.dailyStatus();
+    assert.equal(d.gold, Math.min(300, 200 + (n - 1) * 10), '新曲线第 ' + n + ' 天');
+    assert.equal(future.State.claimDaily().ok, true);
+  }
 });
 
 test('新号前三天每日礼包额外发 3 个大体力药剂 + 150 金松果，第 4 天停止', () => {
@@ -913,9 +926,9 @@ test('普通1~9级升级一次 50 松果；每次失败 +2%，封顶 100%，成�
   assert.equal(s2.weapons[0], '15:10');
 });
 
-test('卖出装备按品质给价：白55-60 / 绿60-65 / 蓝65-70 / 紫90-110 / 橙180-220 / 黑500-700', () => {
+test('卖出装备按品质给价：白35-40 / 绿45-50 / 蓝55-60 / 紫95-105 / 橙190-210 / 黑550-650', () => {
   const g = game(), S = g.State;
-  const expect = [[55, 60], [60, 65], [65, 70], [90, 110], [180, 220], [500, 700]];
+  const expect = [[35, 40], [45, 50], [55, 60], [95, 105], [190, 210], [550, 650]];
   expect.forEach(([lo, hi], q) => {
     assert.deepEqual(Array.from(S.gearSellRange(q)), [lo, hi], '品质 ' + q + ' 区间');
     for (let i = 0; i < 60; i++) {
@@ -923,8 +936,8 @@ test('卖出装备按品质给价：白55-60 / 绿60-65 / 蓝65-70 / 紫90-110 /
       assert.ok(v >= lo && v <= hi, '品质 ' + q + ' 出价 ' + v + ' 应落在 ' + lo + '~' + hi);
     }
   });
-  assert.deepEqual(Array.from(S.gearSellRange(9)), [500, 700], '越界品质夹到最高档');
-  assert.deepEqual(Array.from(S.gearSellRange(-3)), [55, 60], '负品质夹到最低档');
+  assert.deepEqual(Array.from(S.gearSellRange(9)), [550, 650], '越界品质夹到最高档');
+  assert.deepEqual(Array.from(S.gearSellRange(-3)), [35, 40], '负品质夹到最低档');
 });
 
 test('装备使用等级按原版 Flash：紫狂战 30 / 白装 5 / 橙 50 / 黑 60', () => {
@@ -2099,7 +2112,7 @@ test('反击口径：只有近战武器与普攻能触发反击（远程 / 技�
     const me = fighter({ power: 80, speed: 80, hp: 4000, weapons: ['3:5'] });
     const foe = fighter({ power: 20, speed: 20, hp: 60000, mech: ['thorns'] });
     for (const r of g.Sim.simulate(me, foe).rounds) {
-      if (r.attacker !== 0 || r.action !== 'weapon') continue;
+      if (r.attacker !== 0 || r.action !== 'weapon' || r.dodge) continue;
       thornRounds++;
       if (isCounter(r)) thornCounter++;
     }
@@ -2349,7 +2362,7 @@ test('每日任务：当天固定抽取、进度来真实计数、只能领一�
   const g = game();
   const S = g.State, s = S.state();
   const list = S.questStatus();
-  assert.equal(list.length, 4, '每天 4 条');
+  assert.equal(list.length, 3, '每天 3 条');
   const keys = list.map((q) => q.key).join(',');
   for (let i = 0; i < 5; i++) S.questStatus();
   assert.equal(S.questStatus().map((q) => q.key).join(','), keys, '同一天反复读取不会重抽');
@@ -2428,9 +2441,35 @@ test('每日任务：当天固定抽取、进度来真实计数、只能领一�
   g.advance(2 * 24 * 3600 * 1000);
   S.tickEnergy();
   const next = S.questStatus();
-  assert.equal(next.length, 4);
+  assert.equal(next.length, 3);
   assert.ok(next.every((q) => !q.claimed), '新的一天全部重置');
   assert.ok(next.every((q) => q.progress === 0), '新的一天计数归零');
+
+  const future = game();
+  future.advance(new Date(2026, 11, 15, 12, 0).getTime() - new Date(2026, 8, 23, 23, 55).getTime());
+  const futureList = future.State.questStatus();
+  assert.ok(futureList.every(q => q.gold >= 100 && q.gold <= 130), '12 月 15 日起每条固定增加 100 金松果');
+  const futureTarget = futureList[0];
+  future.State.bumpDaily(futureTarget.key, futureTarget.need);
+  const futureGold = future.State.state().goldPoint;
+  assert.equal(future.State.claimQuest(0).ok, true);
+  assert.equal(future.State.state().goldPoint, futureGold + futureTarget.gold, '展示与领取包含相同固定奖励');
+  const late = game();
+  late.advance(new Date(2026, 11, 25, 12, 0).getTime() - new Date(2026, 8, 23, 23, 55).getTime());
+  const lateList = late.State.questStatus();
+  assert.ok(lateList.every(q => q.gold >= 80 && q.gold <= 110), '12 月 25 日起固定 80 金松果');
+
+  // 旧档同一天落库的 4 条：立即重抽成 3 条，已领取的条数照旧占位
+  const old4 = game(), S4 = old4.State, s4 = S4.state();
+  s4.quests = { date: S4.localDate(), list: [
+    { key: 'win', need: 2, rewards: [], claimed: true },
+    { key: 'fight', need: 4, rewards: [], claimed: false },
+    { key: 'challenge', need: 2, rewards: [], claimed: false },
+    { key: 'use', need: 2, rewards: [], claimed: false },
+  ] };
+  const rerolled = S4.questStatus();
+  assert.equal(rerolled.length, 3, '当天旧 4 条立即换成 3 条');
+  assert.equal(rerolled.filter((q) => q.claimed).length, 1, '已领取条目继续占位，不会多领');
 });
 
 test('每日任务按角色等级抽题：做不了的任务不会出现，升级换题也不多领奖励', () => {
@@ -2472,11 +2511,14 @@ test('每日任务按角色等级抽题：做不了的任务不会出现，升�
   assert.equal(gate('arena'), 11, '经验竞技场 11 级开启');
   assert.equal(gate('rank'), 30, '天梯赛 30 级开启');
   assert.equal(gate('gem'), 45, '宝石 45 级才有产出');
+  const gemType = S.QUEST_TYPES.find((t) => t.key === 'gem');
+  assert.deepEqual(Array.from(gemType.steps), [1], '宝石任务固定 1 次');
+  assert.equal(gemType.weight, 1 / 3, '合成宝石任务抽取权重为其他任务的 1/3');
   assert.equal(gate('upgrade'), 2, '2 级才有第一件武器/技能（能否做还要看手上有没有升得动的）');
-  // 1 级当天抽到的 4 条都必须能做
+  // 1 级当天抽到的 3 条都必须能做
   s.level = 1; s.quests = null;
   const low = S.questStatus();
-  assert.equal(low.length, 4);
+  assert.equal(low.length, 3);
   assert.ok(low.every((q) => S.questAvailableAt(q.key, 1)), '1 级抽到：' + low.map((q) => q.key).join(','));
   // 同一天同一等级反复读不换题
   assert.equal(S.questStatus().map((q) => q.key).join(','), low.map((q) => q.key).join(','));
@@ -2487,7 +2529,7 @@ test('每日任务按角色等级抽题：做不了的任务不会出现，升�
     { key: 'win', need: 2, rewards: [], claimed: true },
   ] };
   const fixed = S.questStatus();
-  assert.equal(fixed.length, 4);
+  assert.equal(fixed.length, 3);
   assert.ok(!fixed.some((q) => q.key === 'rank'), '越级的旧题会被换掉：' + fixed.map((q) => q.key).join(','));
   assert.equal(fixed.filter((q) => q.claimed).length, 1, '已领取的 1 条继续占位，不会当天多领');
   // 升级到 30 级后：原本合法的题不会被换（只是池子变大）
@@ -2505,7 +2547,11 @@ test('每日任务「升级武器或技能」：升级失败也算尝试一次',
   s.skills = [];
   s.goldPoint = 1000;
   s.props[22] = 20;
-  s.quests = { date: S.localDate(), list: [{ key: 'upgrade', need: 1, rewards: [], claimed: false }] };
+  s.quests = { date: S.localDate(), list: [
+    { key: 'upgrade', need: 1, rewards: [], claimed: false },
+    { key: 'win', need: 2, rewards: [], claimed: false },
+    { key: 'fight', need: 4, rewards: [], claimed: false },
+  ] };
   s.dailyCounters = { date: S.localDate(), upgrade: 0 };
   g.math.random = () => 0.99;
   const r = S.doUpgrade('weapon', 1);
@@ -3043,6 +3089,85 @@ test('现代随机对手详情：武技等级与装备加成可读', () => {
     '装备要带主属性和加成数值');
   assert.ok(d.gears.some((x) => Array.isArray(x.ext) && x.ext.length) || d.gears.some((x) => x.gem),
     '至少能看到一条附加词条或宝石');
+});
+
+test('HD 幻兽 33–39 入包、重载、出战和成长', () => {
+  const {State:S,GData:G}=game();
+  S.state().petsCapacity=7;
+  for (let id=33;id<=39;id++) {
+    const d=G.PETS.find(p=>p.id===id);
+    assert.ok(d,'PETS 缺少 '+id);
+    assert.equal(d.skillId,[9,11,12,5,4,12,1][id-33]);
+    assert.equal(d.leadership,id<36?15:24);
+    assert.equal(d.maxLevel,id<36?30:40);
+    assert.equal(d.grade,id<36?3:4);
+    S.state().pets.push({key:'hd'+id,id:d.id,name:d.name,grade:d.grade,maxLevel:d.maxLevel,leadership:d.leadership,skillId:d.skillId,level:1,exp:0,nextExp:100});
+  }
+  S.save(); S.load();
+  same(S.pets().map(p=>p.id),[33,34,35,36,37,38,39]);
+  S.state().buildings.beast.level=20;
+  const keys=S.pets().slice(0,3).map(p=>p.key);
+  assert.ok(S.setPetTeam(keys).ok);
+  same(S.petTeam().map(p=>p.id),[33,34,35]);
+  assert.equal(G.petSkillValue(12,1),26);
+  assert.equal(G.petSkillValue(12,40),65);
+  assert.equal(G.petSkillTrigger(12,40),30);
+});
+
+test('绝命毒师独立持续四次，自损归属对手；张牙舞爪只延长一次', () => {
+  const {Sim}=game();
+  const base={level:50,hp:30000,maxHp:30000,power:30,agility:30,speed:40,weapons:[],skills:[]};
+  for (const id of [35,38]) for (const plus of [false,true]) {
+    let matched=false;
+    for (let n=0;n<50 && !matched;n++) {
+      const pets=[{id,level:10}];
+      if (plus) pets.unshift({id:34,level:30});
+      const rows=Sim.simulate({...base,name:'A',pets},{...base,name:'B'}).rounds;
+      const start=rows.findIndex(r=>r.petId===id);
+      if (start<0 || (plus && !rows.slice(0,start).some(r=>r.petDotPlus))) continue;
+      const ticks=rows.filter(r=>r.action==='dot' && r.petPoison);
+      assert.equal(ticks.length,plus?5:4);
+      assert.ok(ticks.every(r=>r.selfDot && r.attacker===1 && r.dmg===35));
+      matched=true;
+    }
+    assert.ok(matched);
+  }
+});
+
+test('色诱之术：出手不占回合、不眩晕，真化脱装延后到下一回合生效', () => {
+  const g = game(), Sim = g.Sim;
+  const me = { name: '我', level: 50, hp: 5000, maxHp: 5000, power: 50, agility: 50, speed: 10,
+    weapons: [], skills: [{ id: 8, level: 15 }], castable: [8], effects: {} };
+  const foe = { name: '木桩', level: 50, hp: 9999, maxHp: 9999, power: 10, agility: 1, speed: 10,
+    weapons: [], skills: [], effects: {} };
+  let sawFree = false, sawStun = false, sawStrip = false, sawDelayedStrip = false;
+  for (let i = 0; i < 20 && !(sawFree && sawStrip && sawDelayedStrip); i++) {
+    const rounds = Sim.simulate(me, foe).rounds || [];
+    for (let j = 0; j < rounds.length; j++) {
+      const r = rounds[j];
+      if (r.stunApplied || r.action === 'stunned') sawStun = true;
+      if (r.attacker !== 0 || r.action !== 'skill' || Number(r.id) !== 8) continue;
+      if (rounds[j + 1] && rounds[j + 1].attacker === 0) sawFree = true;
+      if (r.stripApplied || r.specialEffect === 1) {
+        sawStrip = true;
+        const firstCast = !rounds.slice(0, j).some((x) => x.stripApplied);
+        if (firstCast) assert.equal(r.stripLeft[1], 0, '色诱命中的当次回合不能立刻脱装');
+        const next = rounds[j + 1];
+        assert.ok(next && Array.isArray(next.stripLeft) && next.stripLeft[1] > 0,
+          '脱装应在色诱成功后的下一回合保持生效');
+        const nextFoe = rounds.slice(j + 1).find((x) => x.attacker === 1 &&
+          ['weapon', 'skill', 'common', 'rest', 'stunned'].includes(x.action));
+        if (nextFoe) {
+          assert.ok(nextFoe.stripLeft[1] > 0, '目标行动时仍保持脱装');
+          sawDelayedStrip = true;
+        }
+      }
+    }
+  }
+  assert.ok(sawFree, '色诱出手后下一拍仍是我方（不占回合）');
+  assert.ok(!sawStun, '色诱不能再给对手挂眩晕或眩晕图标');
+  assert.ok(sawStrip, '真·色诱脱装要在 20 场内掷中');
+  assert.ok(sawDelayedStrip, '脱装延后到目标下一回合生效');
 });
 
 test('幻兽技能进战斗：奋力一击会产出可回放的 pet 回合', () => {

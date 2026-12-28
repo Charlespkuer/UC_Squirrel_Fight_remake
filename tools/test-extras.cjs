@@ -864,7 +864,11 @@ test('每条每日任务都有计数来源（防止再出现「抽奖任务不�
 
   // 运行时再确认一遍：计数真的会变成任务进度（抽奖任务现在能被识别）
   const g = setup(), s = g.c.State.state();
-  s.quests = { date: g.c.State.localDate(), list: [{ key: 'lottery', need: 2, rewards: [], claimed: false }] };
+  s.quests = { date: g.c.State.localDate(), list: [
+    { key: 'lottery', need: 2, rewards: [], claimed: false },
+    { key: 'win', need: 1, rewards: [], claimed: false },
+    { key: 'fight', need: 1, rewards: [], claimed: false },
+  ] };
   g.c.State.bumpDaily('lottery', 1);
   const row = g.c.State.questStatus()[0];
   assert.equal(row.name, '抽取 2 次每日幸运抽奖');

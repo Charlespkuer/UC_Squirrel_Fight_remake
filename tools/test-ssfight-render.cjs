@@ -1427,6 +1427,11 @@ async function checkClassicFight() {
   assert.equal(SfFight._attackActs({ action: 'pet', petId: 1 }).hit, 22, '幻兽 1 的 beAttack 在第 22 帧');
   assert.equal(SfFight._defenseKind({ action: 'pet', petId: 1 }), 'hit', '幻兽 1 有专属受击动画');
   assert.equal(SfFight._defenseKind({ action: 'pet', petId: 5 }), 'none', '回光术那条不播受击动作');
+  for (let id = 33; id <= 39; id++) {
+    const r = { action: 'pet', petId: id };
+    assert.equal(SfFight._attackFrame(r), 29 + id);
+    assert.equal(SfFight._defenseKind(r), [34, 35, 38, 39].includes(id) ? 'hit' : 'none');
+  }
   assert.deepEqual(Array.from(SfFight.PET_FRAMES.art), JSON.parse(fs.readFileSync(path.join(dir, 'fight-pets-manifest.json'), 'utf8')).roots, 'HUD 按幻兽 id 使用原版独立图标');
   /* ②b 主角本体必须由 `buildFighter` 回传：`slot.attachChild()` **不进** `byName` 表，
    *   而 7639 第 2 帧已经把第 1 帧那批挂点摘掉了 —— 回头 `slot.byName('playerMc')` 永远是 null，
@@ -1482,6 +1487,20 @@ async function checkClassicFight() {
   assert.equal(actsOf({ action: 'skill', id: 13 }), JSON.stringify({ sym: 5922, heal: 37 }),
     '13 师父驾到只加血（第 37 帧 addBlood），帧脚本里没有 beAttack —— 不打人');
   for (const [frame, acts] of Object.entries(SfFight.ACTS.attack)) {
+    const pet = Number(frame) - 29;
+    if ([33, 34, 35, 37, 38, 39].includes(pet)) {
+      const file = path.join(dir, '..', 'hd-pets', String(pet));
+      const svg = fs.readFileSync(file + '-battle.svg', 'utf8');
+      const { frames: timeline } = JSON.parse(fs.readFileSync(file + '.json', 'utf8'));
+      assert.doesNotMatch(svg, /<image|data:|<filter/);
+      assert.ok((acts.hit || acts.heal || 0) < (acts.end || timeline.length));
+      const ids = new Set(Array.from(svg.matchAll(/ id="([^"]+)"/g), (m) => m[1]));
+      for (const row of timeline) {
+        assert.equal(row.length % 8, 0);
+        for (let i = 0; i < row.length; i += 8) assert.ok(ids.has('pet' + pet + '-p' + row[i]));
+      }
+      continue;
+    }
     assert.ok(byId.has(String(acts.sym)), 'attacks 第 ' + frame + ' 帧的动画元件 ' + acts.sym + ' 要在 tags-fight.json 里');
     const total = frames(acts.sym);
     for (const k of ['guard', 'hit', 'heal'])
@@ -2375,40 +2394,53 @@ function checkRecruitChallengeFlow() {
   assert.ok(!/State\.addPrentice\(foe\)/.test(uc), '经典挑战页不能再直接 addPrentice');
 }
 
-/* ---------- 36. 经典主界面礼包/活动：有未处理奖励时的提示动效 ----------
- * 现代界面 `dailyAttention()` 在每日礼包/每日任务/徒弟日供可领时给活动图标加 attention；
- * 经典 `SfUiMain` 的 DOM 礼包按钮以前没有这条状态，图标一直静的。 */
+/* ---------- 36. 经典主界面活动按钮：原版矢量 3963 + 活动公告面板 ----------
+ * 把主页的 PNG 礼包换成原版活动按钮（3963），点开 4692 第 8 帧，礼包/日供/任务同页。 */
 function checkClassicGiftAttention() {
   const main = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-main.js'), 'utf8').replace(/\r\n/g, '\n');
   const css = fs.readFileSync(path.join(ROOT, 'css/classic-refine.css'), 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(/function giftAttention\(\)/.test(main)
+  const dailyUi = fs.readFileSync(path.join(ROOT, 'js/classic-ui.js'), 'utf8').replace(/\r\n/g, '\n');
+  const levelUp = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-levelup.js'), 'utf8').replace(/\r\n/g, '\n');
+  const tags = JSON.parse(fs.readFileSync(path.join(ROOT, 'images/ssfight/ui/tags.json'), 'utf8'));
+  assert.ok(tags.some((t) => String(t.id) === '3963' && t.tp === 39),
+    'tags.json 要带原版活动按钮 3963（礼盒 3043 + 按钮 3962）');
+  const mainPage = tags.find((t) => String(t.id) === '7039');
+  const place = mainPage && (mainPage.Sf || []).find((p) => p.na === 'activityBtn');
+  assert.ok(place && String(place.id) === '3963' && place.ma === '0.9,0,0,0.9,0,62.3',
+    'main 页 7039 要补 activityBtn 放置：3963、90% 缩放、下移到村庄门同一行');
+  assert.ok(/function activityAttention\(\)/.test(main)
     && /State\.dailyStatus\(\)\.claimed/.test(main)
     && /State\.questClaimable\(\) > 0/.test(main)
     && /ClassicExtras\.tributeStatus/.test(main),
-    '礼包提示要覆盖每日礼包 / 每日任务 / 徒弟日供三项');
-  assert.ok(/function syncGiftAttention\(container\)/.test(main)
-    && /classList\.toggle\('attention', att\)/.test(main)
-    && /aria-label/.test(main),
-    '活动按钮要按可领取状态加/去 attention，并更新 aria-label');
-  assert.ok(/addGiftButton[\s\S]{0,600}?syncGiftAttention\(container\)/.test(main)
-    && /syncGiftAttention\(view && \(view\.el \|\| view\.g\)\)/.test(main),
-    '礼包按钮创建时和每秒 refreshValues 都要同步状态，领完奖会停');
-  assert.ok(/\.ssfight-gift\.attention\{animation:gift-attention-pulse/.test(css)
-    && /@keyframes gift-attention-pulse/.test(css)
-    && /@keyframes gift-attention-glow/.test(css)
-    && /\.ssfight-gift\.attention::before/.test(css),
-    '经典礼包图标要用自己的脉冲 + 光晕，不能复用 translateY 基准不一致的 picture-button 动画');
-}
-
-  const dailyUi = fs.readFileSync(path.join(ROOT, 'js/classic-ui.js'), 'utf8').replace(/\r\n/g, '\n');
-  const levelUp = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-levelup.js'), 'utf8').replace(/\r\n/g, '\n');
+    '活动按钮提示要覆盖每日礼包 / 每日任务 / 徒弟日供三项');
+  assert.ok(/function wireActivityButton\(view\)/.test(main)
+    && /wireActivityButton\(view\)/.test(main)
+    && /openActivityDialog\(\)/.test(main)
+    && /mountSymbol\(stage, '4692', \{ frame: 8/.test(main),
+    '主页活动按钮要接原版 3963，点开原版对话框 4692 第 8 帧');
+  assert.ok(/sf-activity-body/.test(main)
+    && /activityRowsHtml/.test(main) && /bindActivityRows/.test(main) && /dailyData\(\)/.test(main),
+    '礼包/日供/任务同页（activityRowsHtml + bindActivityRows）');
+  assert.ok(/g\.sf-activity-btn\.attention\{animation:activity-attention/.test(css)
+    && /@keyframes activity-attention/.test(css)
+    && /\.sf-activity-stage/.test(css) && /\.sf-activity-body/.test(css),
+    '活动按钮用 SVG 光晕提示，活动面板用 320:196 舞台层 + 单页内嵌内容区承载');
+  assert.ok(/\.sf-activity-dialog\{z-index:26;/.test(css),
+    '活动弹窗要高于升级留下的 CG 背景（25），且低于经典模态框（30）');
+  assert.ok(/function activityRowsHtml\(/.test(dailyUi)
+    && /function bindActivityRows\(/.test(dailyUi) && /function dailyData\(/.test(dailyUi)
+    && /activityRowsHtml, bindActivityRows/.test(dailyUi),
+    '活动行渲染 / 绑定 / 数据出口挂在 classic-ui 并导出给 ui-main');
   assert.ok(/function giftIcon\(id\) \{ return Number\(id\) === 8 \? goldIcon\(\) : icon\('prop', id\); \}/.test(dailyUi)
-    && /giftIcon\(g\.id\)/.test(dailyUi) && /d\.extra/.test(dailyUi) && /daily-gift-preview/.test(dailyUi),
-    '经典礼包/每日奖励里的金松果要用经典 gold-acorn，并显示当天轮换道具');
-  assert.ok(/Number\(icon\.id\) === 8\) return \(classic && classic\.goldAcornSrc\)/.test(levelUp)
-    && /classic\.goldAcornSrc\(\) : 'images\/ui\/icons\/gold-acorn\.svg'/.test(levelUp),
+    && /giftIcon\(g\.id\)/.test(dailyUi) && /\.extra/.test(dailyUi),
+    '经典礼包里的金松果要用经典 gold-acorn，并显示当天轮换道具');
+  assert.ok(/icon\.kind === 'prop'/.test(levelUp)
+    && /Number\(icon\.id\) === 8\) return \(classic && classic\.goldAcornSrc\)/.test(levelUp)
+    && /propIconSrc/.test(levelUp),
     '经典升级礼包四格里的金松果也要用经典图标');
-
+  assert.ok(!/ssfight-gift/.test(main),
+    '旧的 DOM 礼包按钮（.ssfight-gift）已由原版 3963 活动按钮取代');
+}
 
 /* ---------- 37. 经典系统页：三个页签 / 保留分区标题 / 设置网格 + 音乐胶囊 ---------- */
 function checkClassicSystemStyle() {
@@ -2783,8 +2815,8 @@ function checkOnboardingDefaults() {
   const g = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-guide.js'), 'utf8').replace(/\r\n/g, '\n');
   const dbg = fs.readFileSync(path.join(ROOT, 'js/debug.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
-    /function giftUnlocked\(\)[\s\S]{0,160}?level\) >= 3/.test(ui) &&
-    /function syncGiftVisibility\(/.test(ui) &&
+    /function activityUnlocked\(\)[\s\S]{0,160}?level\) >= 3/.test(ui) &&
+    /function syncActivityVisibility\(/.test(ui) &&
     /Number\(S\.level\)\s*<\s*3/.test(cu) &&
     /const DEFAULT_SAVE_SLOT = 'classic';/.test(st) &&
     /S\.settings\.uiMode = mode;/.test(st) &&
@@ -2961,7 +2993,7 @@ function checkClassicTowerShell() {
   const css = fs.readFileSync(path.join(ROOT, 'css/classic-refine.css'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
     /孵化点：' \+ \(Number\(\(State\.state\(\) \|\| \{\}\)\.hatchPoint\)/.test(vil) &&
-    /格子 ' \+ list\.length \+ '\/' \+ cap/.test(vil) &&
+    /t\.setText\(clipOf\(view, 'text12'\), list\.length \? '' : '还没有召唤兽，快去孵化吧！'\)/.test(vil) &&
     /function classicTower\(\)/.test(tw) && /classicTowerBar\(\)/.test(tw) && !/classic-tower-title/.test(tw) &&
     /function classicTowerBackground\(mode, layer\)/.test(tw) && /applyClassicTowerBg\(p, 'endless'/.test(tw) && /% 100/.test(tw) &&
     /html\[data-ui-mode="classic"\] \.classic-page\.classic-tower,/.test(css) &&

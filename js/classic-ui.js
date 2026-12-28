@@ -666,14 +666,49 @@
     const orderedIdx = buttons.map((b, i) => ({ b, i }))
       .sort((x, y) => btnRank(x.b, x.i) - btnRank(y.b, y.i) || x.i - y.i)
       .map((x) => x.i);
-    wrap.innerHTML = '<section class="classic-modal ' + (opts.small ? 'small-modal' : '') + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><h2 class="modal-title cartoon">' + esc(title) + '</h2>' + (opts.locked ? '' : '<button class="modal-close" aria-label="关闭">×</button>') + '<div class="modal-body">' + content + '</div><div class="modal-buttons">' + orderedIdx.map((i) => btn(buttons[i].label, String(i), buttons[i].cls || '')).join('') + '</div></section>';
+    const confirmIndex = opts.confirmPrimary === false ? -1
+      : orderedIdx.reduce((picked, i) => btnRank(buttons[i], i) >= 0 ? i : picked, -1);
+    const closable = opts.showClose === true || !opts.locked;
+    wrap.innerHTML = '<section class="classic-modal ' + (opts.small ? 'small-modal' : '') + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><h2 class="modal-title cartoon">' + esc(title) + '</h2>' + (closable ? '<button class="modal-close" aria-label="关闭">×</button>' : '') + '<div class="modal-body">' + content + '</div><div class="modal-buttons">' + orderedIdx.map((i) => btn(buttons[i].label, String(i), buttons[i].cls || '')).join('') + '</div></section>';
     $('#ui').appendChild(wrap);
     const previousFocus = document.activeElement;
-    const close = () => { wrap.remove(); if (previousFocus && previousFocus.isConnected) previousFocus.focus({preventScroll:true}); };
+    const disposeButtons = [];
+    const close = () => {
+      disposeButtons.forEach((dispose) => { try { dispose(); } catch (e) {} });
+      wrap.remove();
+      if (previousFocus && previousFocus.isConnected) previousFocus.focus({preventScroll:true});
+      // 弹窗开着时 promptLevelUpChoices() 会直接返回；关掉后补一次，否则升级三选一会被这层弹窗挡住。
+      setTimeout(() => {
+        if (document.querySelectorAll('.classic-modal-overlay').length) return;
+        const pending = typeof State !== 'undefined' && typeof State.pendingWS === 'function' && State.pendingWS() > 0;
+        if (pending) promptLevelUpChoices();
+      }, 0);
+    };
     const closeBtn = $('.modal-close',wrap);
     if (closeBtn) closeBtn.onclick = close;
     const map = {};
-    buttons.forEach((b,i) => { map[i] = () => { if (b.close !== false) close(); if (b.run) b.run(); }; });
+    const vectorSymbols = { '返回': '3644', '返回菜单': '3362', '取消': '4419', '确定': '4399', '确认': '4399', '知道了': '4399' };
+    const symbols = buttons.map((b, i) => b.svgSymbol === false ? null
+      : (b.svgSymbol || vectorSymbols[b.label] || (i === confirmIndex ? '4399' : null)));
+    const duplicateConfirm = confirmIndex >= 0 && !buttons[confirmIndex].svgSymbol && !vectorSymbols[buttons[confirmIndex].label]
+      && buttons.some((b, i) => i !== confirmIndex && vectorSymbols[b.label] === '4399');
+    const vectorModal = !duplicateConfirm && buttons.every((b, i) => (typeof b.svg === 'string' && b.svg) || symbols[i]);
+    buttons.forEach((b,i) => {
+      map[i] = () => { if (b.close !== false) close(); if (b.run) b.run(); };
+      const button = $('.modal-buttons button[data-action="' + i + '"]', wrap);
+      if (!button || !vectorModal) return;
+      // `svg` 是自带悬停帧的整颗矢量键；原版元件走下面的 `svgSymbol`。
+      if (typeof b.svg === 'string' && b.svg) {
+        button.classList.add('sf-svg-button');
+        button.innerHTML = b.svg;
+        button.setAttribute('aria-label', String(b.label || ''));
+        return;
+      }
+      disposeButtons.push(mountVectorButton(button, symbols[i], b.label, null, b.cls, {
+        decorative: true,
+        bundle: symbols[i] === '3644' || symbols[i] === '3362' ? 'tags-daoju.json' : 'tags-social-dialog.json',
+      }));
+    });
     bind(wrap,map);
     $('.modal-buttons button',wrap)?.focus({preventScroll:true});
     // 有未处理的升级奖励（三选一 / 自由属性点）时，任何新弹窗之上都要先处理完。
@@ -919,7 +954,7 @@
     /* 这张村庄底图只能给经典模式的兜底主页用：现代主页是 canvas 场景（main.jpg + 松鼠），
      * DOM 页必须保持透明，否则会整张盖住 canvas 的松鼠。 */
     const classicFallback = currentUiMode() === 'classic';
-    $('#ui').innerHTML = '<section class="classic-home ssfight-dom-fallback' + (classicFallback ? ' ssfight-classic-fallback' : '') + '" aria-label="松鼠大战主页"><div class="home-status"><span class="home-name">' + vipBadge() + esc(S.name) + '</span><span class="home-level">' + num(S.level, true) + '</span><span class="energy-label cartoon">体力</span><div class="uc-meter home-energy"><i></i><span class="home-energy-val">' + num(S.energy + '/' + S.maxEnergy, true) + '</span></div></div><div class="home-subbar"><span class="home-exp-label" role="img" aria-label="经验" title="经验">' + spr('draw', 15, 'home-exp-art') + '</span><div class="exp-meter"><i></i><span class="home-exp-val">' + num(S.exp + '/' + GData.nextExp(S.level), true) + '</span></div><div class="home-money">' + icon('prop',1) + '<button data-action="shop" aria-label="金松果商店">' + num(S.goldPoint, true) + '</button></div></div><div class="home-buffs" aria-label="生效中的限时用品"></div><div class="home-side"><button class="picture-button' + (dailyAttention() ? ' attention' : '') + '" data-action="daily" aria-label="活动' + (dailyAttention() ? '，有可领取的奖励' : '') + '">' + '<img alt="活动" src="images/ui/home/activity.png">' + '</button></div><button class="village-door" data-action="village" aria-label="村庄"><img alt="" src="images/ui/home/village.png"></button><nav class="home-menu" aria-label="主菜单">' + btn('道具','bag') + btn('状态','status') + btn('开始挑战','challenge','gold') + btn('消息','messages') + btn('系统','system') + '</nav></section>';
+    $('#ui').innerHTML = '<section class="classic-home ssfight-dom-fallback' + (classicFallback ? ' ssfight-classic-fallback' : '') + '" aria-label="松鼠大战主页"><div class="home-status"><span class="home-name">' + vipBadge() + esc(S.name) + '</span><span class="home-level">' + num(S.level, true) + '</span><span class="energy-label cartoon">体力</span><div class="uc-meter home-energy"><i></i><span class="home-energy-val">' + num(S.energy + '/' + S.maxEnergy, true) + '</span></div></div><div class="home-subbar"><span class="home-exp-label" role="img" aria-label="经验" title="经验">' + spr('draw', 15, 'home-exp-art') + '</span><div class="exp-meter"><i></i><span class="home-exp-val">' + num(S.exp + '/' + GData.nextExp(S.level), true) + '</span></div><div class="home-money">' + icon('prop',1) + '<button data-action="shop" aria-label="金松果商店">' + num(S.goldPoint, true) + '</button></div></div><div class="home-buffs" aria-label="生效中的限时用品"></div><div class="home-side"><button class="picture-button' + (dailyAttention() ? ' attention' : '') + '" data-action="daily" aria-label="活动' + (dailyAttention() ? '，有可领取的奖励' : '') + '">' + icon('prop', 28) + '</button></div><button class="village-door" data-action="village" aria-label="村庄"><img alt="" src="images/ui/home/village.png"></button><nav class="home-menu" aria-label="主菜单">' + btn('道具','bag') + btn('状态','status') + btn('开始挑战','challenge','gold') + btn('消息','messages') + btn('系统','system') + '</nav></section>';
     bind($('.classic-home'),actions);buffSignature='';
     refreshHome();
     renderNumbers();
@@ -3530,6 +3565,133 @@
   function openChat() {
     page('message','chat','<div class="empty-state">好友聊天 · 留言板<br><span class="small-label">这里会显示你和好友的聊天消息，留言板也已并入这一页。<br>本地怀旧版暂不连接公共聊天与留言服务，敬请期待。<br>好友间的切磋与战绩可在「好友」里查看，战斗录像在「消息」中。</span></div>');
   }
+  function dailyData() {
+    const d = State.dailyStatus();
+    const quests = State.questStatus();
+    const tribute = (window.ClassicExtras && ClassicExtras.tributeStatus)
+      ? ClassicExtras.tributeStatus()
+      : { rows: [], exp: 0, gold: 0, count: 0, claimable: false, claimed: false };
+    return { d, quests, tribute };
+  }
+
+  function dailyRewardIcon(r) {
+    return r.kind === 'gold' ? goldIcon()
+      : r.kind === 'exp' ? '<img alt="" src="images/ui/icons/prop/prop-15.svg">'
+        : icon('prop', r.id);
+  }
+
+
+  function activityRewardChip(r, card) {
+    const art = dailyRewardIcon(r);
+    const name = r.name || '奖励';
+    const label = name + ' ×' + r.count;
+    const chipStyle = card ? ' style="font-size:20px;gap:2px"' : '';
+    const iconStyle = card ? ' style="width:40px;height:40px;flex:0 0 40px"' : '';
+    const countStyle = card ? ' style="font-size:20px"' : '';
+    return '<span class="activity-reward" role="img" title="' + esc(label) + '" aria-label="' + esc(label) + '"' + chipStyle + '>' +
+      '<span class="activity-reward-icon"' + iconStyle + '>' + art + '</span><b' + countStyle + '>×' + r.count + '</b></span>';
+  }
+  // 右键：标签固定用栏目名；ready=亮黄可点，否则灰且禁用（个别入口另行放行）。
+  // `inlineStyle` 只给顶部两张卡用，目的同上：压过可能被缓存的旧 CSS。
+  function activityButton(label, action, ready, disabled, inlineStyle) {
+    return '<button type="button" class="uc-button activity-claim ' + (ready ? 'gold' : 'muted') + '"' +
+      ' data-action="' + esc(action) + '"' + (inlineStyle ? ' style="' + inlineStyle + '"' : '') +
+      (disabled ? ' disabled' : '') + '>' + esc(label) + '</button>';
+  }
+  function activityRow(cls, rewards, main, button) {
+    return '<div class="activity-row ' + cls + '">' +
+      '<div class="activity-rewards">' + rewards + '</div>' +
+      '<div class="activity-main">' + main + '</div>' + button + '</div>';
+  }
+  // 顶部领取卡（礼包/日供左右各一张）：左奖励图标、右领按键、下面一行说明。
+  // 被 WebView2/浏览器缓存；内联样式优先级高于旧 CSS，能保证压缩布局生效。
+  function activityCard(cls, rewards, meta, button) {
+    return '<div class="activity-card ' + cls + '" style="display:grid;grid-template-columns:minmax(0,1fr) 148px;' +
+      'grid-template-rows:86px auto;column-gap:8px;row-gap:2px;align-content:center;padding:5px 7px 6px">' +
+      '<div class="activity-card-main" style="grid-column:1;grid-row:1;display:flex;align-items:center;gap:8px;min-width:0;height:86px">' +
+      '<div class="activity-rewards" style="display:flex;align-items:center;flex-wrap:wrap;gap:3px;align-content:center;overflow:hidden;flex:1 1 auto;min-width:0">' +
+      rewards + '</div></div>' + button +
+      '<div class="activity-meta" style="grid-column:1 / span 2;grid-row:2;font-size:16px">' + meta + '</div></div>';
+  }
+
+  const ACTIVITY_CARD_BTN_STYLE = 'grid-column:2;grid-row:1 / span 2;align-self:center;height:64px;width:148px;min-width:148px;min-height:0;box-sizing:border-box;' +
+    'padding:0 6px;border-width:3px;font-size:28px;line-height:1.1;letter-spacing:0;white-space:nowrap';
+
+  function activityRowsHtml(d, tribute, quests) {
+
+    const giftRewards = [activityRewardChip({ kind: 'gold', name: '金松果', count: Number(d.gold) || 0 }, true)];
+    if (d.extra) giftRewards.push(activityRewardChip({ kind: 'prop', id: d.extra.id, name: d.extra.name, count: d.extra.count }, true));
+    if (d.ticket) giftRewards.push(activityRewardChip({ kind: 'prop', id: 87, name: '征战令', count: d.ticket }, true));
+    const giftCard = activityCard('gift' + (d.claimed ? ' claimed' : ' ready'),
+      giftRewards.join(''),
+      '连续登录 ' + (Number(d.streak) || 1) + ' 天 · ' + (d.claimed ? '今日已领取' : '今日礼包待领取'),
+      activityButton('每日礼包', 'claim-gift', !d.claimed, d.claimed, ACTIVITY_CARD_BTN_STYLE));
+
+
+    const tRows = Array.isArray(tribute.rows) ? tribute.rows : [];
+    const tExp = tRows.reduce((n, x) => n + (Number(x.exp) || 0), 0) || (Number(tribute.exp) || 0);
+    const tGold = tRows.reduce((n, x) => n + (Number(x.gold) || 0), 0) || (Number(tribute.gold) || 0);
+    const tRewards = [];
+
+    tRewards.push(activityRewardChip({ kind: 'exp', name: '经验', count: tExp }, true));
+    tRewards.push(activityRewardChip({ kind: 'gold', name: '金松果', count: tGold }, true));
+    const noTribute = !tribute.count;
+    const tReady = !!tribute.claimable;
+    const tClaimed = !!tribute.claimed;
+    const tMeta = noTribute
+      ? '还没有徒弟 · 好友页收徒后次日结算'
+      : tribute.count + ' 个徒弟的昨日日供 · ' + (tClaimed ? '今日已领取' : tReady ? '今日可领取' : '明日结算');
+    const tributeCard = activityCard('tribute' + (tReady ? ' ready' : tClaimed ? ' claimed' : ''),
+      tRewards.join(''), tMeta,
+      activityButton('徒弟日供', 'claim-tribute', tReady, !tReady, ACTIVITY_CARD_BTN_STYLE));
+
+
+    const questRows = quests.map((q) => {
+      const pct = Math.round(100 * q.progress / q.need);
+      const ready = q.done && !q.claimed;
+      const state = q.claimed ? '已领取' : q.done ? '可领取' : '进行中';
+      const main = '<div class="activity-name">' + esc(q.name) + '</div>' +
+        '<div class="activity-progress"><span class="activity-bar"><i style="width:' + pct + '%"></i></span>' +
+        '<b>' + q.progress + '/' + q.need + '</b><span class="activity-meta">' + state + '</span></div>';
+      return activityRow('quest' + (ready ? ' ready' : q.claimed ? ' claimed' : ''),
+        q.rewards.map((r) => activityRewardChip(r)).join(''), main,
+        activityButton('每日任务' + (q.index + 1), 'quest' + q.index, ready, !ready));
+    }).join('');
+
+    return '<div class="activity-list">' +
+      '<div class="activity-top">' + giftCard + tributeCard + '</div>' +
+      '<div class="activity-tasks">' + (questRows || '<p class="activity-empty">今日任务暂未刷新</p>') + '</div></div>';
+  }
+
+  function bindActivityRows(root, data, rerender) {
+    const d = data.d, tribute = data.tribute, quests = data.quests;
+    $('[data-action="claim-gift"]', root) && $('[data-action="claim-gift"]', root).addEventListener('click', async () => {
+      if (d.claimed) return;
+      const r = (window.__SSDZ_ONLINE__ && window.StateCall) ? await StateCall('claimDaily') : State.claimDaily();
+      toast(r && r.msg);
+      rerender();
+    });
+
+    $('[data-action="claim-tribute"]', root) && $('[data-action="claim-tribute"]', root).addEventListener('click', () => {
+      if (!tribute.count || !tribute.claimable) return;
+      if (window.ClassicExtras && ClassicExtras.claimTribute) ClassicExtras.claimTribute(rerender, { silent: true });
+    });
+    quests.forEach((q) => {
+      const b = $('[data-action="quest' + q.index + '"]', root);
+      if (b) b.addEventListener('click', async () => {
+        if (!q.done || q.claimed) return;
+        // 联机版直接走服务端动作，等 patch 回来再重画；单机沿用本地 State。
+        const r = (window.__SSDZ_ONLINE__ && window.StateCall)
+          ? await StateCall('claimQuest', q.index)
+          : State.claimQuest(q.index);
+        toast(r && r.msg);
+        // 任务奖励里的经验可能升级：带 ups 时走升级奖励弹窗，否则原地重画。
+        if (r && Array.isArray(r.ups) && r.ups.length && typeof showLevelUps === 'function') showLevelUps(r.ups, rerender);
+        else { rerender(); if (window.UI && UI.classic && UI.classic.promptLevelUpChoices) { try { UI.classic.promptLevelUpChoices(); } catch (e) {} } }
+      });
+    });
+  }
+
   function openDaily() {
     const d = State.dailyStatus();
     const quests = State.questStatus();
@@ -5164,7 +5326,7 @@
       lines.push('每日抽奖：' + mine.map((p) => p.label).join('、') + '，占 ' + mine.length + '/10 格，单次抽中概率 ' + mine.length * 10 + '%，期望 ' + expect.toFixed(1) + ' 个/次（每天免费 1 次，之后 20 金松果/次）');
     }
     if ([24, 25, 26].includes(id)) lines.push('关卡掉落：' + ({ 24: '螳螂关', 25: '仙鹤关', 26: '熊猫关' })[id] + '每场胜利 45%～60%（按星级）概率掉落 1～6 个，期望约 1.6～2.1 个/场；★3-4 有 28% 几率越 1 级、★5-6 越 2 级');
-    if (id === 23) lines.push('每日礼包：每天 1 个（连续登录第 1 天 100 金松果，每多一天 +10，150 封顶；另在挑战书、英雄帖、勇气徽章、召唤证、三种超级药丸之间按日期轮换 1 个）');
+    if (id === 23) lines.push('每日礼包：每天 1 个（12 月 15 日起连续登录第 1 天 200 金松果，每多一天 +10，300 封顶；此前按旧曲线；另在挑战书、英雄帖、勇气徽章、召唤证、三种超级药丸之间按日期轮换 1 个）');
     if (id === 28) lines.push('创建角色时获得 1 个');
     if (id === 29) lines.push('打开「1级礼包」获得');
     if (id === 30) lines.push('打开「5级礼包」获得');
@@ -5194,7 +5356,7 @@
       lines.push('碎片来源：黑色卡片、魔法袋（必得 1 卡）、金宝箱（8% 黑卡 / 首开 2% 完整黑装）、黑装融合（20% 返 1 卡）');
     }
     if (id === 79) {
-      lines.push('金杯商店：180 积分 + 800 金杯 + 200 金松果，每月限兑 1 次（每月 1 号 0 点重置）');
+      lines.push('金杯商店：180 积分 + 800 金杯 + 200 金松果，账号限兑 1 次（原版天梯商店的魔法袋）');
       lines.push('打开魔法袋（各档互斥）：6级宝石 3%、5级宝石 15%、蓝色碎片 15%（5~10）、召唤证 17%（1~2）、金松果 25%（300~500）、孵化点 25%（100）' + (State.blackGearEnabled() ? '；并额外获得黑色卡片 ×1' : ''));
     }
     if (id === 80) {
@@ -5245,7 +5407,7 @@
       ['竞技场', '10 级开启经验场，15 级开启碎片场与幻兽场；报名一次打两轮，冠军另得 1 金杯。45 级起每打完一轮有 3% 几率获得 1~2 级宝石。'],
       ['幻兽', '村庄「幻兽牧场」孵化、编队、喂养、进化；孵化消耗 200 孵化点。出战幻兽只提供触发式特技，不改变力/敏/速/命。'],
       ['天梯赛', '30 级开启，胜利得金杯与积分。每天前 10 场免费，此后每 10 场单价增加 10 金松果，单场最多 40 金松果。战斗飘出的属性碎片可拾取；10 个属性碎片 + 50 金松果可合成随机转化丸。'],
-      ['每日活动', '每天 4 条任务，完成后领取奖励；每日礼包按连续登录发 100~150 金松果和 1 个轮换道具。'],
+      ['每日活动', '每天 3 条任务，完成后领取奖励（12 月 15 日起每条固定增加金松果，12 月 25 日起为 80 金松果，并保留随机奖励）；每日礼包按连续登录发金松果（12 月 15 日起 200~300，此前 100~150）和 1 个轮换道具。'],
       ['录像', '最近 50 场战斗保存在消息页，回放不消耗体力，也不会重复发奖。'],
       ['存档与设置', '自动保存。可在系统中导出、导入；iOS 可在「文件」App 中管理导出存档，也可直接粘贴存档文本。'],
       ['宝石', '45 级后通过关卡整轮、关卡战斗或打完一轮竞技场获得 1~2 级宝石。3 个同级宝石 + 10 金松果可合成高一级；镶嵌免费、卸下 5 金松果。'],
@@ -5266,7 +5428,7 @@
   /* ⚠ merge 必须在这个总表里：经典状态页的「装备融合」走 UI.runAction('merge')，
    * 而只有 openStatus 给「它自己那一页」bind 了 merge（见 bind(p,{...actions,merge:openMerge,...})），
    * 从原版渲染的状态页点进来时 actions['merge'] 是 undefined，点了没反应。 */
-  const actions={home,exchange:()=>openBag('exchange'),status:openStatus,weapons:()=>openCatalog('weapon'),skills:()=>openCatalog('skill'),challenge:()=>openChallenge(),battle:()=>openChallenge(),stages:openStages,bag:()=>openBag(),shop:()=>openBag(true),gears:()=>openGears(),merge:openMerge,messages:()=>openMessages(),ranklog:()=>openMessages('ranklog'),revenge:()=>openMessages('revenge'),board:openBoard,chat:openChat,'gear-sell':()=>openGearSell(0),friends:openFriends,daily:()=>{const S=State.state();if(S&&Number(S.level)<3){toast('3级后开放活动礼包');return;}openDaily();},system:openSystem,village:openVillage,'village-altar':villageAltar,'village-beast':villageBeast,'village-miracle':villageMiracle,'village-war':villageWar,help:openHelp,arena:()=>fallback('arena'),rank:()=>fallback('rank'),lottery:()=>fallback('lottery'),master:()=>fallback('master'),toplist:()=>fallback('toplist'),vip:()=>fallback('vip')};
+  const actions={home,exchange:()=>openBag('exchange'),status:openStatus,weapons:()=>openCatalog('weapon'),skills:()=>openCatalog('skill'),challenge:()=>openChallenge(),battle:()=>openChallenge(),stages:openStages,bag:()=>openBag(),shop:()=>openBag(true),gears:()=>openGears(),merge:openMerge,messages:()=>openMessages(),ranklog:()=>openMessages('ranklog'),revenge:()=>openMessages('revenge'),board:openBoard,chat:openChat,'gear-sell':()=>openGearSell(0),friends:openFriends,daily:()=>{const S=State.state();if(S&&Number(S.level)<3){toast('3级后开放活动礼包');return;}if(window.SfUiMain&&SfUiMain.openActivity&&SfUiMain.currentView&&SfUiMain.currentView())SfUiMain.openActivity();else openDaily();},system:openSystem,village:openVillage,'village-altar':villageAltar,'village-beast':villageBeast,'village-miracle':villageMiracle,'village-war':villageWar,help:openHelp,arena:()=>fallback('arena'),rank:()=>fallback('rank'),lottery:()=>fallback('lottery'),master:()=>fallback('master'),toplist:()=>fallback('toplist'),vip:()=>fallback('vip')};
   function runAction(key){if(actions[key]){closeOriginalResult();actions[key]();}}
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'){
@@ -5494,6 +5656,7 @@
   window.UI={...legacy,renderHome,drawHomeHud,drawActor,runAction,currentScreen:()=>screen,refreshHome,renderNumbers,refreshHeader,openHeroPage,
     setMode,currentUiMode,applyUiMode,nextUiMode,UI_MODE_LSKEY,layoutHeight,smokeSelectors,
     classic:{page,modal,btn,bind,mountVectorButton,icon,spr,goldIcon,goldAcornSrc:()=>GOLD_ICON,propIconSrc,gearIconSrc,iconSrc:atlasIcon,statsHtml,portrait,resultModal,stageResult,home,toast,num,setNum,upgradeReward,upsHtml,pickupResult,freePointDialog,promptFreePoints,promptLevelUpChoices,wsChoiceDialog,openSupportModal,maybeSupportPrompt,supportPanelHtml,copyText,supportMeta,wireSystemFeedback,openHeroPage,inlineSvgIcon,
+    dailyData, activityRowsHtml, bindActivityRows,
       /* 经典状态页的武器/技能栏（js/ssfight/ui-status.js）照着复刻这套图鉴数据画格子
        *「这一页有哪些、自己有没有、是否真形态」与「打开某一项的详情」两件事；详情页仍用复刻这套。 */
       catalogInfo, openItem, wsIconOf, openRankShop,

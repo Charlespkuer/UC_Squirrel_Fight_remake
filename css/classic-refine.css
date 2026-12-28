@@ -85,6 +85,89 @@
    不能直接给元件自己的 `<g>` 加 CSS transform：那会覆盖掉父级每帧重写的原版矩阵（会把按钮挪位）。
    `transform-box:fill-box` + `transform-origin:center` 让缩放以**元件自己的包围盒中心**为基准
    （不写的话 SVG 的 transform-origin 默认是用户坐标原点，缩放会把按钮甩到角落里）。 */
+/* 经典主页「活动」按钮（原版 3963）与 4692 第 8 帧活动弹窗。 */
+g.sf-activity-btn{cursor:pointer}
+/* 静态滤镜只栅格化一次，呼吸走 opacity；SVG 上的 opacity 动画仍会逐帧重算样式，
+ * 只播两遍就停（之后保留静态光晕），避免主页整局都在 60fps 重算。 */
+g.sf-activity-btn.attention{animation:activity-attention 2.2s ease-in-out 2;
+  filter:drop-shadow(0 0 6px rgba(255,226,110,.75))}
+@keyframes activity-attention{
+  0%,100%{opacity:.72}
+  50%{opacity:1}
+}
+@media (prefers-reduced-motion:reduce){
+  g.sf-activity-btn.attention{animation:none;filter:drop-shadow(0 0 6px rgba(255,226,110,.8))}
+}
+
+/* 高于升级结束留下的 CG 背景（25），低于经典模态框（30）。 */
+.sf-activity-dialog{z-index:26;background:rgba(24,18,8,.28);pointer-events:auto!important}
+.sf-activity-dialog:focus{outline:none}
+.sf-activity-stage{position:relative;height:100%;aspect-ratio:320/196}
+.sf-activity-stage>svg{display:block;width:100%;height:100%}
+
+.sf-activity-body{position:absolute;left:12.6%;top:24%;width:73.4%;height:49.2%;z-index:2;
+  display:flex;flex-direction:column;overflow:hidden;
+  color:#7b5a2e;font-family:"Microsoft YaHei","PingFang SC","Hiragino Sans GB",sans-serif}
+.activity-list{display:flex;flex-direction:column;gap:6px;height:100%;min-height:0}
+
+.activity-top{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:0 0 auto;min-height:0}
+.activity-card{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) 148px;grid-template-rows:86px auto;
+  column-gap:8px;row-gap:2px;align-content:center;padding:5px 7px 6px;border-radius:16px;
+  background:#f3e6c4;box-shadow:inset 0 0 0 3px #e8c46a;color:#7b5a2e;overflow:hidden}
+.activity-card.gift{background:linear-gradient(#fff6cf,#ffe6a1);box-shadow:inset 0 0 0 3px #e8c46a}
+.activity-card.tribute{background:linear-gradient(#eef8e0,#d8eeb9);box-shadow:inset 0 0 0 3px #a9cf7a}
+.activity-card.claimed{background:#eee4cb;box-shadow:inset 0 0 0 2px #ddcba3;color:#a2906f}
+.activity-card-main{grid-column:1;grid-row:1;display:flex;align-items:center;gap:8px;min-width:0;height:86px}
+.activity-card .activity-rewards{flex:1 1 auto;flex-wrap:wrap;gap:3px;align-content:center;overflow:hidden}
+.activity-card .activity-reward{font-size:20px}
+.activity-card .activity-reward-icon{width:40px;height:40px;flex:0 0 40px}
+.activity-card .activity-reward b{font-size:20px}
+.activity-card .activity-meta{grid-column:1 / span 2;grid-row:2;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.activity-card.ready .activity-meta{color:#4f872b;font-weight:700}
+.activity-card.claimed .activity-reward{opacity:.66}
+.activity-card.claimed .activity-reward b{color:#9b8a6c;text-shadow:none}
+
+.activity-card .activity-claim{grid-column:2;grid-row:1 / span 2;align-self:center;height:64px;width:148px;min-width:148px;min-height:0;
+  box-sizing:border-box;padding:0 6px;border-width:3px;font-size:28px;line-height:1.1;letter-spacing:0;white-space:nowrap}
+.activity-card .activity-claim.gold{filter:drop-shadow(0 0 6px rgba(255,220,90,.6))}
+.activity-card .activity-claim:disabled{cursor:default;filter:none}
+.activity-card.claimed .activity-claim{filter:none}
+
+.activity-tasks{display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-height:0}
+.activity-row{flex:1 1 0;min-height:0;display:grid;grid-template-columns:280px minmax(0,1fr) 150px;
+  align-items:center;gap:10px;padding:4px 8px 4px 12px;border-radius:16px;
+  background:#f3e6c4;box-shadow:inset 0 0 0 2px #e6d5b0;color:#7b5a2e;overflow:hidden}
+.activity-row.quest.ready{background:#fdf0c4;box-shadow:inset 0 0 0 3px #e6c46a}
+.activity-row.claimed{background:#eee4cb;box-shadow:inset 0 0 0 2px #ddcba3;color:#a2906f}
+
+.activity-rewards{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
+.activity-reward{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;white-space:nowrap;font-size:20px;color:#6f4c24}
+.activity-reward-icon{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:0 0 36px}
+.activity-reward-icon img,.activity-reward-icon svg{display:block;width:100%;height:100%;object-fit:contain}
+.activity-reward b{font-size:21px;color:#8a4b12;font-weight:1000;letter-spacing:0;text-shadow:0 1px 0 #fff3c4}
+.activity-row.claimed .activity-reward{opacity:.66}
+.activity-row.claimed .activity-reward b{color:#9b8a6c;text-shadow:none}
+
+.activity-main{min-width:0;display:flex;flex-direction:column;justify-content:center;gap:2px;overflow:hidden}
+.activity-name{font-size:24px;line-height:1.15;font-weight:700;color:#7b4a18;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.activity-row.claimed .activity-name{color:#9b8a6c}
+.activity-meta{font-size:17px;line-height:1.2;color:#9b7b51;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.activity-row.ready .activity-meta{color:#4f872b;font-weight:700}
+.activity-progress{display:flex;align-items:center;gap:8px;min-width:0}
+.activity-bar{display:block;width:140px;height:14px;border-radius:8px;background:#ddcba3;overflow:hidden;
+  box-shadow:inset 0 1px 2px #b9a37780;flex:0 0 140px}
+.activity-bar i{display:block;height:100%;border-radius:8px;background:linear-gradient(#b9e86a,#6fb632);transition:width .25s}
+.activity-progress b{font-size:18px;color:#8b672f;min-width:34px;font-variant-numeric:tabular-nums}
+.activity-progress .activity-meta{flex:1 1 auto;min-width:0}
+
+.activity-row .activity-claim{align-self:stretch;width:150px;min-width:150px;min-height:0;
+  box-sizing:border-box;padding:0 4px;border-width:3px;font-size:24px;line-height:1.1;letter-spacing:0;white-space:nowrap}
+.activity-row .activity-claim.gold{filter:drop-shadow(0 0 5px rgba(255,220,90,.55))}
+.activity-row .activity-claim:disabled{cursor:default;filter:none}
+.activity-row.claimed .activity-claim{filter:none}
+.activity-empty{margin:auto;text-align:center;font-size:20px;color:#9b7b51}
+.sf-activity-empty{margin:24px 0;text-align:center;font-size:16px;color:#9b7b51}
+
 .uc-pop{transform-box:fill-box;transform-origin:center;transform:scale(1);
   transition:transform .13s cubic-bezier(.34,1.4,.64,1)}
 /* 悬停：放大 + 提亮一圈。提亮是必须的 —— 用户 2026-10 报"祭坛图标没有选中反馈"：

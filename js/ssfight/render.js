@@ -1370,6 +1370,22 @@
       if (c.g.parentNode) c.g.parentNode.removeChild(c.g);
     }
     this.__attached = [];
+    for (const img of this.__images || []) if (img.parentNode) img.parentNode.removeChild(img);
+    this.__images = [];
+  };
+  // 自绘头像也使用原版图形元件，跟随 detachAll 清理。
+  MovieClip.prototype.attachFramedImage = function (symbolId, href, box) {
+    const tag = this.tagFor(symbolId);
+    if (!tag || tag.tp !== 2 || !href) return null;
+    const frame = shapeNode(this.rootDefs, tag);
+    const img = el('image', box);
+    img.setAttribute('href', href);
+    img.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', href);
+    frame.appendChild(img);
+    this.getContentHost().appendChild(frame);
+    if (!this.__images) this.__images = [];
+    this.__images.push(frame);
+    return frame;
   };
   /** 把内容缩放 s 后平移到「缩放后包围盒的 mode 点 = 本实例原点」；mode: topleft/center/bottom。
    *  tail 必须从这里拼进 __extra：进文档前 getBBox 量不到，下一帧重算会整段重写 __extra。 */

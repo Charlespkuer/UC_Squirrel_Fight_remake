@@ -74,7 +74,7 @@ param(
   [switch]$DeepClean,
 
   # 本机现成的安卓工具链（换机器时用参数覆盖）
-  [string]$Jdk = 'E:\Android\jdk-17.0.20.1+1',
+  [string]$Jdk = 'E:\Android\sdk\jdk17\jdk-17.0.21.1+2',
   [string]$Sdk = 'E:\Android\sdk',
   [string]$NdkVersion = '27.0.12077973'
 )

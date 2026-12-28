@@ -1925,7 +1925,65 @@ function talkBoardBundle() {
     additions.length, additions.map((t) => t.id).join('/'), tags.length);
 }
 
-if (process.argv.includes('--talk')) talkBoardBundle();
+/* ---------- 增量：只把「活动按钮」并进现有 tags.json ----------
+ * main 的静态闭包本来就不含它（原版运行时 attachMovie：3963 = 礼盒 3043 + 按钮 3962），
+ * 整包重生成会丢全精度矩阵。这里只做增量：补 3963 闭包（4 个标签）+ 在 7039 的 ShowFrame 前
+ * 补一条 activityBtn 放置，其余标签原样保留。 */
+const ACTIVITY_BUTTON = '3963';
+const ACTIVITY_NAME = 'activityBtn';
+const ACTIVITY_MATRIX = '0.9,0,0,0.9,0,62.3';
+function activityBundle() {
+  const tagsFile = path.join(OUT, 'tags.json');
+  if (!fs.existsSync(tagsFile)) die('缺 tags.json：先跑 node tools/gen-ssfight-ui.cjs main（或默认全量）');
+  const tags = JSON.parse(fs.readFileSync(tagsFile, 'utf8'));
+  const have = new Set(tags.map((t) => String(t.id)));
+  const { data } = readMovie();
+  const byId = new Map(data.tg.map((t) => [String(t.id), t]));
+  const r = closure(byId, [ACTIVITY_BUTTON]);
+  if (r.missing.length) die('活动按钮闭包缺标签：' + r.missing.join(','));
+  const additions = r.tags.map(prune).filter((t) => !have.has(String(t.id)));
+  additions.forEach((t) => tags.push(t));
+  const mainTag = tags.find((t) => String(t.id) === String(PAGES.main));
+  if (!mainTag) die('tags.json 里没有 main 页根 ' + PAGES.main);
+  const sf = mainTag.Sf || (mainTag.Sf = []);
+  let placement = sf.find((p) => p.na === ACTIVITY_NAME);
+  if (placement) {
+    placement.ma = ACTIVITY_MATRIX;
+  } else {
+    const showFrames = sf.map((p, i) => (p.tp === 1 ? i : -1)).filter((i) => i >= 0);
+    const at = showFrames.length ? showFrames[showFrames.length - 1] : sf.length;
+    const depth = sf.reduce((m, p) => (p.tp === 26 ? Math.max(m, Number(p.d) || 0) : m), 0) + 1;
+    placement = { d: depth, id: ACTIVITY_BUTTON, ma: ACTIVITY_MATRIX, na: ACTIVITY_NAME, rp: true, tp: 26 };
+    sf.splice(at, 0, placement);
+  }
+  fs.writeFileSync(tagsFile, JSON.stringify(tags));
+  const manifestFile = path.join(OUT, 'manifest.json');
+  if (fs.existsSync(manifestFile)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    const entry = (manifest.bundles || []).find((b) => b.file === 'tags.json');
+    if (entry) entry.tags = tags.length;
+    manifest.exportedTags = (manifest.bundles || []).reduce((n, b) => n + (Number(b.tags) || 0), 0);
+    fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 1));
+  }
+  const symFile = path.join(OUT, 'symbol-index.json');
+  if (fs.existsSync(symFile)) {
+    const idx = JSON.parse(fs.readFileSync(symFile, 'utf8'));
+    const mainIdx = idx.bundles && idx.bundles.main;
+    if (mainIdx) {
+      if (!mainIdx.names) mainIdx.names = {};
+      if (!mainIdx.names[ACTIVITY_NAME]) mainIdx.count = (mainIdx.count || 0) + 1;
+      mainIdx.names[ACTIVITY_NAME] = {
+        id: ACTIVITY_BUTTON, kind: 'sprite', frames: 1, inFrames: [1], owner: String(PAGES.main),
+      };
+      fs.writeFileSync(symFile, JSON.stringify(idx, null, 1));
+    }
+  }
+  console.log('活动按钮增量：新增 %d 个标签，activityBtn depth=%d；tags.json 共 %d 个标签',
+    additions.length, placement.d, tags.length);
+}
+
+if (process.argv.includes('--activity')) activityBundle();
+else if (process.argv.includes('--talk')) talkBoardBundle();
 else if (process.argv.includes('--fight-pets')) fightPetBundle();
 else if (process.argv.includes('--social-dialog')) socialDialogBundle();
 else if (process.argv.includes('--gear-colors')) gearColorBundle();

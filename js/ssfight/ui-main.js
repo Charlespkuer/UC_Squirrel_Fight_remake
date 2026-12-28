@@ -726,9 +726,9 @@
       if (bc && bc.gotoAndStop && !hoveredButtons.has(bn)) { if (bc.frame !== 0) { try { bc.gotoAndStop(1); } catch (e) {} } settleButton(bc); }
     });
     applyHudTweaks(main);            // 经验百分比 / 金松果数字的微调（幂等，每秒重设无副作用）
-    /* 礼包/活动图标的有奖动效要跟着可领取状态走：领完奖回到主界面就停，不能一直闪。 */
-    syncGiftVisibility(view && (view.el || view.g));
-    syncGiftAttention(view && (view.el || view.g));
+    /* 活动按钮的有奖动效要跟着可领取状态走：领完奖回到主界面就停，不能一直闪。 */
+    syncActivityVisibility(view);
+    syncActivityAttention(view);
     updateEnergyTip(view);
     return true;
   }
@@ -818,6 +818,8 @@
         if (window.UI && UI.runAction) UI.runAction(BUTTON_ACTIONS[name]);
       });
     }
+    wireActivityButton(view);
+    warmActivityBundle();
   }
   /* 「消息」红点：最新战斗记录比"上次看过消息页"新就亮。seen 时间存在存档里（State.msgSeenAt）——
    * 桌面壳 Tauri 每次启动 WebView 都是新数据目录，localStorage 不跨次保留，会每次都有 new。 */
@@ -1548,7 +1550,6 @@
     view.el = container;
     refreshValues(view);
     wireButtons(view);
-    syncGiftVisibility(container);
     const talk = await initTalkBoard(view, container);
     if (mine !== viewSeq || container.isConnected === false) {
       destroyTalkBoard(talk);
@@ -1570,6 +1571,8 @@
     /* 数值会变（体力回复、经验/等级），1s 轮询一次重绑；药丸落点也要跟着重算 ——
      * 窗口缩放/全面屏会改 svg 实际尺寸，DOM 叠层不像 SVG 自动等比缩放。 */
     timer = setInterval(() => {
+      if (document.hidden) return;
+      if (activityDialog) return; // 活动弹窗盖住主页时不必每秒重刷底下那层
       if (view.root.isConnected === false) { if (current === view) destroy(); return; }
       try { refreshValues(view); } catch (e) { if (window.__errs) window.__errs.push('ui-main tick: ' + (e && e.message)); }
       try { if (view.el) renderStateIcons(view.el, view); } catch (e) { if (window.__errs) window.__errs.push('state icons: ' + (e && e.message)); }
@@ -1586,6 +1589,7 @@
   }
 
   function destroy() {
+    closeActivityDialog();
     viewSeq++;
     if (timer) { clearInterval(timer); timer = 0; }
     /* 药丸那层 DOM 跟着宿主一起被摘掉，缓存也要失效，否则下次挂载会以为已经画过
@@ -1607,9 +1611,36 @@
     }
   }
 
-  /** 左上角礼包/活动入口：原版运行时 attachMovie 的库元件，复刻用 DOM 按钮盖在 SVG 上。 */
-  /** 「活动」里还有没处理的奖励，与 classic-ui.js 的 dailyAttention() 同一口径。 */
-  function giftAttention() {
+  // 经典主页「活动」按钮（原版 3963）
+  // 原版 `MainMovie.as:8586 showActivity()` 在服务端活动公告非空时：
+  // 生成器（`gen-ssfight-ui.cjs --activity`）按原版 attachMovie 的语义补了一条
+  const ACTIVITY_BTN = 'activityBtn';
+  // 4692 在 tags-fight-result.json 里：主页空闲时先放进来，点「活动」不再等 60KB 包。
+  const ACTIVITY_BUNDLE = 'tags-fight-result.json';
+  let activityWarmStarted = false;
+  function stopHomeWarm() {
+    try { if (window.Main && Main.cancelPageWarm) Main.cancelPageWarm(); } catch (e) {}
+  }
+  function warmActivityBundle() {
+    if (activityWarmStarted) return;
+    activityWarmStarted = true;
+    const run = () => {
+      if (!current || !current.root || current.root.isConnected === false) return;
+      try {
+        if (window.SfRender && SfRender.loadExtra) SfRender.loadExtra(ACTIVITY_BUNDLE).catch(() => {});
+      } catch (e) {}
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 400 });
+    else setTimeout(run, 250);
+  }
+
+  function activityClip(view) {
+    const main = view && view.byName ? view.byName('main') : null;
+    return main && main.byName ? main.byName(ACTIVITY_BTN) : null;
+  }
+
+
+  function activityAttention() {
     try {
       if (!State.dailyStatus().claimed) return true;
       if (State.questClaimable() > 0) return true;
@@ -1617,43 +1648,205 @@
       return !!(t && t.claimable);
     } catch (e) { return false; }
   }
-  /** 3 级起才出现（原版底栏节奏）；1~2 级露出会让玩家提前进商店。 */
-  function giftUnlocked() {
+
+  function activityUnlocked() {
     try { return Number(State.state().level) >= 3; } catch (e) { return false; }
   }
-  function syncGiftAttention(container) {
-    const b = container && container.querySelector ? container.querySelector('.ssfight-gift') : null;
-    if (!b) return false;
-    const att = giftAttention();
-    b.classList.toggle('attention', att);
-    b.setAttribute('aria-label', att ? '活动，有可领取的奖励' : '活动');
-    return att;
-  }
-  function syncGiftVisibility(container) {
-    if (!container) return false;
-    let b = container.querySelector ? container.querySelector('.ssfight-gift') : null;
-    if (!giftUnlocked()) {
-      if (b) b.style.display = 'none';
+  function syncActivityAttention(view) {
+    const b = activityClip(view);
+    if (!b || !b.g) return false;
+    // 1~2 级按钮被隐藏时不挂 attention；否则读屏/调试里会看到一个"可领取"的隐藏按钮。
+    if (b.g.style.display === 'none') {
+      b.g.classList.remove('attention');
+      b.g.setAttribute('aria-label', '活动');
       return false;
     }
-    if (!b) { addGiftButton(container); b = container.querySelector ? container.querySelector('.ssfight-gift') : null; }
-    if (b) b.style.display = '';
-    return !!b;
+    const att = activityAttention();
+    b.g.classList.toggle('attention', att);
+    b.g.setAttribute('aria-label', att ? '活动，有可领取的奖励' : '活动');
+    return att;
   }
-  function addGiftButton(container) {
-    if (!container || !giftUnlocked() || container.querySelector('.ssfight-gift')) return;
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'ssfight-gift';
-    b.setAttribute('aria-label', '活动');
-    b.innerHTML = '<img alt="" src="images/ui/home/activity.png">';
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!giftUnlocked()) return;
-      if (window.UI && UI.runAction) UI.runAction('daily');
+  function syncActivityVisibility(view) {
+    const b = activityClip(view);
+    if (!b || !b.g) return false;
+    const on = activityUnlocked();
+    b.g.style.display = on ? '' : 'none';
+    b.g.setAttribute('aria-hidden', on ? 'false' : 'true');
+    if (on) {
+      b.g.setAttribute('tabindex', '0');
+      addHitArea(b);
+    } else {
+      b.g.removeAttribute('tabindex');
+      unregisterHit(b);
+    }
+    return on;
+  }
+
+  function wireActivityButton(view) {
+    const b = activityClip(view);
+    if (!b || !b.g) return;
+    const inner = b.byName ? b.byName('button1') : null;
+    const idle = () => { if (inner && inner.gotoAndStop) { try { inner.gotoAndStop(1); } catch (e) {} } };
+    b.g.classList.add('sf-activity-btn');
+    b.g.setAttribute('role', 'button');
+    b.g.setAttribute('aria-label', '活动');
+    b.g.style.cursor = 'pointer';
+    idle();
+    measureHitBox(b);
+    addHitArea(b);
+    b.g.addEventListener('mouseenter', () => { if (inner && inner.gotoAndStop) { try { inner.gotoAndStop(2); } catch (e) {} } });
+    b.g.addEventListener('mouseleave', idle);
+    b.g.addEventListener('click', (e) => { e.stopPropagation(); openActivityDialog(); });
+    b.g.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openActivityDialog(); }
     });
-    container.appendChild(b);
-    syncGiftAttention(container);
+    syncActivityVisibility(view);
+    syncActivityAttention(view);
+  }
+
+  // 「活动」弹窗：原版 `对话框`（4692）第 8 帧
+  // 原版是服务端公告分页，这里只有一页，写当天的活动/奖励摘要。
+  let activityDialog = null;
+  // `/api/state` 只做后台校准：打开面板先用本地镜像上屏，30 秒内不重复拉整档。
+  let activitySyncedAt = 0;
+  const ACTIVITY_SYNC_MS = 30 * 1000;
+  function activityDataSig(v) {
+    return v ? JSON.stringify([v.d, v.quests, v.tribute]) : '';
+  }
+
+  function closeActivityDialog() {
+    const d = activityDialog;
+    if (!d) return;
+    activityDialog = null;
+    if (d.onKey) { try { document.removeEventListener('keydown', d.onKey, true); } catch (e) {} }
+    if (d.onResize) { try { window.removeEventListener('resize', d.onResize); } catch (e) {} }
+    if (d.view) { try { d.view.destroy(); } catch (e) {} }
+    if (d.host && d.host.parentNode) d.host.parentNode.removeChild(d.host);
+    // 弹窗期间主页定时器暂停，关掉后补一帧，能量/经验不落后。
+    try { if (current && current.root && current.root.isConnected) refreshValues(current); } catch (e) {}
+    if (d.prevFocus && d.prevFocus.isConnected) {
+      try { d.prevFocus.focus({ preventScroll: true }); } catch (e) {}
+    }
+  }
+
+
+  function wireActivityDialogButton(clip, onFire) {
+    if (!clip || !clip.g) return;
+    const idle = () => {
+      try { clip.gotoAndStop(1); } catch (e) {}
+      addHitArea(clip);
+    };
+    clip.g.setAttribute('role', 'button');
+    clip.g.setAttribute('aria-label', '返回');
+    clip.g.setAttribute('tabindex', '0');
+    clip.g.style.cursor = 'pointer';
+    idle();
+    clip.g.addEventListener('mouseenter', () => {
+      try { clip.gotoAndStop(2); } catch (e) {}
+      addHitArea(clip);
+    });
+    clip.g.addEventListener('mouseleave', idle);
+    clip.g.addEventListener('click', (e) => { e.stopPropagation(); pressFlash(clip, 1, onFire); });
+    clip.g.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onFire(); }
+    });
+  }
+
+  // 4692 第 8 帧的画稿是 320×196，正文按舞台的百分比铺在画稿内侧。
+  const ACTIVITY_STAGE_RATIO = 320 / 196;
+  function fitActivityStage(host, stage) {
+    const h = Math.max(0, Math.round(host.clientHeight));
+    if (!h) return;
+    stage.style.height = h + 'px';
+    stage.style.width = Math.round(h * ACTIVITY_STAGE_RATIO) + 'px';
+  }
+
+  async function openActivityDialog() {
+    if (activityDialog) return;
+    stopHomeWarm();
+    const ui = document.getElementById('ui');
+    if (!ui || !window.SfRender || !SfRender.mountSymbol) return;
+    const host = document.createElement('section');
+    host.className = 'classic-home ssfight-home ssfight-sub sf-activity-dialog';
+    host.setAttribute('role', 'dialog');
+    host.setAttribute('aria-modal', 'true');
+    host.setAttribute('aria-label', '活动');
+    const stage = document.createElement('div');
+    stage.className = 'sf-activity-stage';
+    host.appendChild(stage);
+    ui.appendChild(host);
+    const dialog = { host, stage, view: null, prevFocus: document.activeElement, onKey: null, onResize: null };
+    activityDialog = dialog;
+    // `aspect-ratio` 在老 WebView（如 WebView 83）无效，舞台宽度会退回 SVG 默认的 300px，
+    // 正文被挤成竖条；这里按宿主高度直接定宽，`clientHeight` 不受 #ui 的 CSS 缩放影响。
+    fitActivityStage(host, stage);
+    dialog.onResize = () => { if (activityDialog === dialog) fitActivityStage(host, stage); };
+    window.addEventListener('resize', dialog.onResize);
+    dialog.onKey = (e) => {
+      if (e.key !== 'Escape') return;
+
+      if (document.querySelector('.classic-modal-overlay')) return;
+      closeActivityDialog();
+    };
+    document.addEventListener('keydown', dialog.onKey, true);
+    try {
+      await SfRender.loadExtra(ACTIVITY_BUNDLE);
+      if (activityDialog !== dialog || !host.isConnected) { closeActivityDialog(); return; }
+      const view = await SfRender.mountSymbol(stage, '4692', { frame: 8, label: '活动' });
+      if (activityDialog !== dialog || !host.isConnected) { view.destroy(); closeActivityDialog(); return; }
+      dialog.view = view;
+      fitActivityStage(host, stage);
+      const info = view.byName('info');
+
+      if (info && info.g) info.g.style.visibility = 'hidden';
+
+      for (const n of ['left', 'right']) {
+        const c = view.byName(n);
+        if (c && c.g) c.g.style.visibility = 'hidden';
+        if (c) unregisterHit(c);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'sf-activity-body';
+      stage.appendChild(body);
+
+      const dailyApi = (window.UI && UI.classic && UI.classic.dailyData) ? UI.classic : null;
+      let data = dailyApi ? dailyApi.dailyData() : null;
+
+      function renderBody() {
+        if (!dailyApi || !data) {
+          body.innerHTML = '<p class="sf-activity-empty">活动数据暂不可用</p>';
+          return;
+        }
+        body.innerHTML = dailyApi.activityRowsHtml(data.d, data.tribute, data.quests);
+        dailyApi.bindActivityRows(body, data, () => { data = dailyApi.dailyData(); renderBody(); });
+      }
+
+      renderBody();
+
+      // 每日任务/日供以服务端当天题面为准：先渲染本地镜像，再后台校准；
+      // 数据没变就不重画，避免刚打开就闪一下。
+      if (window.Online && Online.ready && Online.syncState && Date.now() - activitySyncedAt >= ACTIVITY_SYNC_MS) {
+        activitySyncedAt = Date.now();
+        Online.syncState().then(() => {
+          if (activityDialog !== dialog || !dailyApi) return;
+          const next = dailyApi.dailyData();
+          if (activityDataSig(next) === activityDataSig(data)) return;
+          data = next;
+          renderBody();
+        }).catch(() => {});
+      }
+
+      const back = view.byName('button1');
+      if (back) wireActivityDialogButton(back, closeActivityDialog);
+
+
+      host.setAttribute('tabindex', '-1');
+      try { host.focus({ preventScroll: true }); } catch (e) {}
+    } catch (e) {
+      if (window.__errs) window.__errs.push('activity dialog: ' + (e && e.message));
+      closeActivityDialog();
+    }
   }
 
   /* 村庄页（根帧 30 / homeMc 7140）：与帧 20 的 main 主菜单页不是同一个页面 —— 含四处地点
@@ -2285,6 +2478,9 @@
 
   window.SfUiMain = { mount, mountVillage, destroy, refreshValues, showNumber, setText, syncVipBadge, BUTTON_ACTIONS,
     markMessagesSeen, hasNewMessages,
+
+    openActivity: () => openActivityDialog(),
+    closeActivity: () => closeActivityDialog(),
     /** 地点页里升级成功之后重画村庄页（等级牌子 / 立绘档位 / 升级倒计时）。 */
     refreshVillageBuildings,
     /** 进村庄时结算"升级完成"并把结果告诉玩家（原版 `checkUpgraded`）。 */

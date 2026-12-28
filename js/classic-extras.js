@@ -210,7 +210,7 @@
         '<span class="item-icon">' + icon(82) + '<span class="item-count">×' + count(82) + '</span></span>' +
       '</button>' +
       '</div>';
-    const m = C().modal('竞技场', html + '<p class="small-label" style="text-align:center;margin-top:10px">召唤证：道具商店 10 金松果/个，或开启魔法袋获得；体力不足 30 时自动使用。</p>', [], { small: true });
+    const m = C().modal('竞技场', html + '<p class="small-label" style="text-align:center;margin-top:10px">召唤证：道具商店 10 金松果/个；体力不足 30 时作为幻兽场入场券使用，竞技场不自动喝药。</p>', [], { small: true });
     m.element.classList.add('arena-pick-dialog');
     mountArenaCancel(m, m.close);
     m.element.querySelectorAll('[data-arena-kind]').forEach((btn) => {
@@ -789,7 +789,10 @@
     if (!match) throw new Error('抽奖日期无效');
     const day = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
     if (new Date(day).toISOString().slice(0, 10) !== date) throw new Error('抽奖日期无效');
-    const offset = Math.floor((day - Date.UTC(2026, 11, 10)) / 86400000);
+    // 三日池从 2026-12-15 的勇气徽章起轮换；此前日期保留当日已公布奖池。
+    let offset = Math.floor((day - Date.UTC(2026, 11, 10)) / 86400000);
+    if (date === '2026-12-14') offset = 0;
+    else if (day >= Date.UTC(2026, 11, 15)) offset = Math.floor((day - Date.UTC(2026, 11, 15)) / 86400000) + 1;
     const index = ((offset % LOTTERY_ROTATION.length) + LOTTERY_ROTATION.length) % LOTTERY_ROTATION.length;
     const table = basePrizes.slice();
     table[9] = LOTTERY_ROTATION[index];
@@ -1061,6 +1064,12 @@
         pct(daily.expRatio != null ? daily.expRatio : daily.ratio) + '</b> · 金松果 <b>' +
         pct(daily.goldRatio != null ? daily.goldRatio : daily.ratio) + '</b>' +
         '（线性插值：经验 5%~15%、金松果 5%~25%，三个满级徒弟封顶）</p>' +
+      '<p class="profile-meta">每位徒弟每日日供上限：经验 <b>' +
+        (Number(State.TRIBUTE_DAILY_EXP_CAP) || 800) + '</b> · 金松果 <b>' +
+        (Number(State.TRIBUTE_DAILY_GOLD_CAP) || 300) + '</b></p>' +
+      '<p class="profile-meta">所有徒弟每日合计上限：经验 <b>' +
+        State.tributeTotalCaps().exp + '</b> · 金松果 <b>' +
+        State.tributeTotalCaps().gold + '</b></p>' +
       '<p class="profile-meta">我 ' + esc(daily.date) + ' 赚到：经验 ' + daily.mine.exp + ' · 金松果 ' + daily.mine.gold + '</p>' +
       '<p class="profile-meta">这个徒弟的份额 ' + pct(daily.weight) + ' → 昨日日贡：' +
         (daily.claimed ? '<b class="done">已领取</b>' : '<b>经验 ' + daily.exp + ' · 金松果 ' + daily.gold + '</b>') +
@@ -1196,11 +1205,8 @@
       const r = State.setMaster(cand);
       if (!r.ok) { alert(r.msg); return; }
       masterCandidates = [];
-      C().modal('\u62dc\u5e08\u6210\u529f', '<div class="extra-finalist">' + image('images/ui/characters/master-classic.png', '\u5e08\u7236') +
-        '<div><h3>\u5e08\u7236\uff1a' + esc(cand.name) + '\uff08' + cand.level + '\u7ea7\uff09</h3>' +
-        '<p>' + esc((r.learned && r.learned.msg) || '\u5df2\u5b66\u4f1a\u3010\u5e08\u7236\u9a7e\u5230\u3011') + '</p>' +
-        '<p class="extra-master-tip">\u53d1\u52a8\u300c\u5e08\u7236\u9a7e\u5230\u300d\u53ef\u6062\u590d\u5e08\u7236\u7b49\u7ea7 \u00d74 \u7684\u751f\u547d\uff0c\u4e14\u4e0b\u4e00\u6b21\u653b\u51fb\u5fc5\u4e2d\u3002</p></div></div>',
-        [{ label: '\u770b\u5e08\u7236', run: () => master('master') }, { label: '\u8fd4\u56de', cls: 'muted', run: () => master('master') }]);
+      C().toast('\u62dc\u5e08\u6210\u529f\uff1a' + cand.name + '\uff0c' + ((r.learned && r.learned.msg) || '\u5df2\u5b66\u4f1a\u3010\u5e08\u7236\u9a7e\u5230\u3011'));
+      master('master');
     });
     on(p, 'master-leave', () => {
       if(!p.isConnected || State.state()!==s || !s.master)return;

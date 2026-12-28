@@ -39,7 +39,7 @@ if ($fail.Count) { throw "失败：$($fail -join ', ')" }
 
 本机工具链（换机器时改路径）：
 
-- JDK：`E:\Android\jdk-17.0.20.1+1`
+- JDK：`E:\Android\sdk\jdk17\jdk-17.0.21.1+2`（2026-12-22 起；原 `E:\Android\jdk-17.0.20.1+1` 已删除，统一用 sdk\jdk17 下的新版）
 - SDK：`E:\Android\sdk`（platform-tools / build-tools 35 / NDK 27）
 - AVD：`ssdz_api28`（Android 9）、`ssdz_api30`（11）、`ssdz_test`（15）、`ssdz_api36`（16）
 

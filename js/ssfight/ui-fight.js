@@ -8,6 +8,7 @@
   const S = () => (window.State && State.state && State.state()) || null;
   const raf = (fn) => (window.requestAnimationFrame ? window.requestAnimationFrame(fn) : setTimeout(() => fn(Date.now()), 16));
   const caf = (id) => { try { (window.cancelAnimationFrame || clearTimeout)(id); } catch (e) {} };
+  const timeNow = () => (window.performance && performance.now ? performance.now() : Date.now());
 
   const SYM = {
     fight: '7772', fighter: '7689', hero: '6532', fightSub: '4847',
@@ -629,7 +630,11 @@
   /* ---------- 幻兽协战：原版 `attackType 4` ----------
    * —— 帧号就是 **petsInfo 的幻兽 id**（30..61，共 32 只），每帧里烤好了这只幻兽自己的
    * 出招动画。`sprite<元件号>.as` 的第 N 帧 `_root.beAttack()` 就是命中帧，逐条抄在下面。 */
+  // HD 帧表从 0 开始，帧号就是战斗特效表的下标；悠拉只在闪避时被动回血。
+  const HD_TIMING = { 33: { end: 46 }, 34: { hit: 17 }, 35: { hit: 18 },
+    37: { heal: 45, end: 46 }, 38: { hit: 19 }, 39: { hit: 19 } };
   const PET_ATTACK_ACTS = {
+    ...HD_TIMING,
     1: { sym: 6203, hit: 22 }, 2: { sym: 6207, hit: 19 }, 3: { sym: 6210, hit: 18 }, 4: { sym: 6216, hit: 16 },
     5: { sym: 6223, hit: 18 }, 6: { sym: 6224, hit: 27 }, 7: { sym: 6225, hit: 23 }, 8: { sym: 6233, hit: 25 },
     9: { sym: 6236, hit: 22 }, 10: { sym: 6241, hit: 19 }, 11: { sym: 6256, hit: 23 }, 12: { sym: 6261, hit: 21 },
@@ -646,6 +651,7 @@
     1: 11, 2: 12, 3: 13, 4: -1, 5: -1, 6: 16, 7: 17, 8: -1, 9: 18, 10: -1, 11: -1,
     12: 19, 13: 23, 14: 24, 15: 25, 16: -1, 17: -1, 18: 26, 19: 29, 20: 30,
     21: -1, 22: 32, 23: -1, 24: -1, 25: 35, 26: -1, 27: -1, 28: -1, 29: 39, 30: 40, 31: -1, 32: -1,
+    33: -1, 34: 1, 35: 1, 36: -1, 37: -1, 38: 1, 39: 1,
   };
   /* ---------- 手里的那把武器：`chooseWeapon` / `chooseWeaponGo` / `showWeaponSize` ----------
    * 原版出手动画里**真的握着这一拍用的那把武器**，靠的还是"帧脚本"：
@@ -713,7 +719,7 @@
   function attackPlan(r) {
     /* 幻兽协战：`attacks` 第 `29 + 幻兽 id` 帧（30..61）。 */
     if (r.action === 'pet') {
-      const id = Math.max(1, Math.min(32, Number(r.petId) || 0));
+      const id = Math.max(1, Math.min(39, Number(r.petId) || 0));
       return { frame: 29 + id, petId: id };
     }
     if (r.action === 'weapon') return { frame: RANGED.has(Number(r.id)) ? 3 : 2 };
@@ -764,7 +770,7 @@
   function defensePlan(r, hasEquip, lvl, side) {
     /* 装死优先于幻兽受击帧：幻兽的直接伤害也能把松鼠打到装死，
      * 这一拍该演的是「装死」而不是幻兽的普通受击。 */
-    const fakeSide = r.fakeDieSide == null ? r.attacker : Number(r.fakeDieSide);
+    const fakeSide = r.fakeDieSide == null ? 1 - Number(r.attacker || 0) : Number(r.fakeDieSide);
     if (r.fakeDie && (side == null || Number(side) === Number(fakeSide))) {
       return { kind: 'skill', frame: defenseSkillFrame(6, lvl) };
     }
@@ -970,6 +976,44 @@
   }
   const ROUND_GAP = 170;
   const CLUB_TICK_GAP = 240;
+  // ---- 战斗音效（HD 版 audio/，触发点照原版 HD 客户端的 playAudioEffect 调用位置） ----
+  // 出手：普通攻击 normalAttack、近战 weaponAttack、投掷 throwWeapon、
+  //       武技 12 野球拳 yeqiuPunch / 13 师父驾到 / 14 小宇宙爆发 / 15 通灵召唤 /
+  //       17 来点松果 / 18 吸铁大法 / 23 幸运一击；蓄力（Think 帧 11）→ fthj。
+  // 防御：装死 fakeDie、龟甲术 guijia、绝对防御 absDefense、闪避 runAround、受击 hit。
+  // 收尾：倒地 Die、结算 win / lose。预解码与音量在 js/sfx.js（window.SfSfx）。
+  const SKILL_SFX = {
+    12: 'yeqiuPunch', 13: 'masterCome', 14: 'spiritOut', 15: 'tongling',
+    17: 'eatNut', 18: 'magnetic', 23: 'luckyStrike',
+  };
+  function stopSounds() {
+    if (window.SfSfx && window.SfSfx.stopAll) window.SfSfx.stopAll();
+  }
+  function sfx(key, options) {
+    if (!key) return;
+    try { if (window.SfSfx && typeof window.SfSfx.play === 'function') window.SfSfx.play(key, options); } catch (e) {}
+  }
+  function attackSfxKey(r) {
+    if (!r) return '';
+    if (r.action === 'rest') return r.preparingWeapon ? 'fthj' : '';
+    // 色诱、征战 NPC 与幻兽没有独立起手录音。只给进攻动作配短促的破风声。
+    if (r.action === 'skill') return SKILL_SFX[Number(r.id)] || 'runAround';
+    if (r.action === 'pet') return Number(r.dmg) > 0 || r.dodge || r.shellAbsorb ? 'runAround' : '';
+    if (r.action === 'weapon') return RANGED.has(Number(r.id)) ? 'throwWeapon' : 'weaponAttack';
+    if (r.action === 'common' || r.action === 'attack') return 'normalAttack';
+    return '';
+  }
+  function startAttackSound(r) {
+    const key = attackSfxKey(r);
+    sfx(key, { attack: true, soft: key === 'runAround' });
+  }
+  // 与 defensePlan 同一套判断：这一拍受击方（`side`）演的是哪一段。
+  function defenseSfxKey(r, side) {
+    const d = defensePlan(r, true, 1, side);
+    if (d.kind === 'dodge') return 'runAround';
+    if (d.kind === 'skill') return ['','fakeDie','guijia','absDefense'][d.frame];
+    return d.kind === 'hit' || r.dmg > 0 || r.shellAbsorb > 0 ? 'hit' : '';
+  }
   const backHook = (acts, hooks, key) => {
     const at = acts && acts.back;
     if (!at || !hooks || !hooks[key || 'back']) return undefined;
@@ -1730,7 +1774,9 @@
         const frame = d.frame || 1;
         /* 真·色诱命中：原版 `dropEquipPlayer` 会把这一侧的装备从身体上摘掉
          * 这里在命中帧真正卸下视觉；`syncStrip` 负责 4 回合到期后穿回。 */
-        if (r && r.stripApplied && Number(r.specialEffect) === 1) setGearStripped(side, true);
+        // 新战报的脱装在色诱成功后下一回合生效（施放回合 stripLeft 为 0）；旧战报仍可在命中帧立即卸下。
+        if (r && r.stripApplied && Number(r.specialEffect) === 1 &&
+            Array.isArray(r.stripLeft) && Number(r.stripLeft[side]) > 0) setGearStripped(side, true);
         /* 幻兽的非伤害技能：原版 `getBeAttackFrame(4, id) == -1` 时直接 return，
          * 受击方连身体帧都不换。 */
         if (d.kind === 'none') return;
@@ -1785,8 +1831,18 @@
           /* 幻兽受击帧里有些子件没有 `defense` 这个实例名（例如第 19 帧的 6424），
            * 原版仍然会把它显示出来并自动播；这里取当前帧的第一颗子 clip 兜底。 */
           const inner = sel.byName('defense') || onlyChildClip(sel);
-          if (inner) await playClip(inner, { deep: true, onFrame: backHook(DEFENSE_ACTS[hitFrame], h) });
-          else await wait(320);
+          if (inner) {
+            // 色诱成功的连续掌击跟随受击动画帧，倍速和跳帧都不依赖墙钟。
+            let nextSlap = hitFrame === 9 ? 4 : Infinity;
+            const back = backHook(DEFENSE_ACTS[hitFrame], h);
+            await playClip(inner, { deep: true, onFrame: (n) => {
+              if (n >= nextSlap) {
+                sfx('hit', { soft: true });
+                nextSlap = nextSlap === 4 ? 6 : Infinity;
+              }
+              if (back) back(n);
+            } });
+          } else await wait(320);
         }
       },
       /** `attackBack()`：反击。原版 `6516` 第 5 帧 `_root.beBttackBack()`（结算反伤 + 让出手方
@@ -2010,10 +2066,21 @@
    * 2026-10 用户口径：「战斗中敌方的幻兽 UI 显示太靠右了，往左调整一点」——
    * 三格整体左移 12 个舞台单位，图标、血条与右侧村庄门之间留出空隙。 */
   const DEFENDER_PET_DX = -12;
+  const HD_PET_PATH = 'images/ssfight/hd-pets/';
+  function mountHdPortrait(slot, id) {
+    if (!slot || !slot.attachFramedImage || !(id >= 33 && id <= 39)) return null;
+    return slot.attachFramedImage('2015', HD_PET_PATH + id + '-head.svg',
+      { x: 1, y: 1, width: 43, height: 43, class: 'hd-pet-head' });
+  }
   function mountPetSlot(slot, pet, dx) {
     if (!slot || !slot.attachChild) return;
     if (slot.setExtraTransform) slot.setExtraTransform(dx ? 'translate(' + dx + ',0)' : '');
     try { if (slot.detachAll) slot.detachAll(); } catch (e) {}
+    const portrait = mountHdPortrait(slot, pet.id);
+    if (portrait) {
+      portrait.setAttribute('transform', 'scale(1.4) translate(-0.1 -2.2)');
+      return;
+    }
     const id = HUD_PET_SYMBOLS[Number(pet.id) - 1];
     let clip = null;
     try { if (id) clip = slot.attachChild(id, 1, 'summonsImgMc'); } catch (e) { clip = null; }
@@ -2274,7 +2341,10 @@
           balls.push(clip);
           play(clip, 2);
         }
-        if (share > 0) floatNumber(side, share, r.crit ? 'berserk' : 'hit');
+        if (share > 0) {
+          floatNumber(side, share, r.crit ? 'berserk' : 'hit');
+          sfx('hit', { soft: true });
+        }
       }, i * 100);
       if (rec.timers) rec.timers.push(timer);
     }
@@ -2362,6 +2432,8 @@
   function clean() {
     const rec = live;
     if (!rec) return;
+    if (!rec.finished) stopSounds();
+    rec.finished = true;
     for (const id of rec.timers) clearTimeout(id);
     for (const id of rec.rafs) caf(id);
     if (rec.atlasCleanups) for (const dispose of [...rec.atlasCleanups]) dispose();
@@ -2402,6 +2474,8 @@
     if (!s || !window.SfRender) throw new Error('SfFight 需要 State 与 SfRender');
     if (live && live.controller) live.controller.cancel();
     clean();
+    stopSounds();
+    if (window.SfSfx && window.SfSfx.prepare) window.SfSfx.prepare();
     const mine = ++seq;
     const ui = document.getElementById('ui');
     if (!ui) throw new Error('SfFight 找不到 #ui');
@@ -2577,6 +2651,13 @@
     }
     if (Array.isArray(result.startShell) && result.startShell.length === 2) rec.shields = result.startShell.map((v) => Math.max(0, Math.round(Number(v) || 0)));
     rec.rounds = Array.isArray(result.rounds) ? result.rounds : [];
+    rec.hdPets = new Map();
+    for (const r of rec.rounds) {
+      const id = Number(r && r.petId);
+      if (r && r.action === 'pet' && HD_TIMING[id] && !rec.hdPets.has(id)) {
+        rec.hdPets.set(id, loadHdPet(id));
+      }
+    }
     /* 原版 `maxRounds = 60`，每打完一个"整回合"（`round.isRound == 1`）就 `--leftRounds`，
      * HUD 右上角显示的是**剩余回合**。训练木桩传自己的固定回合（`DUMMY.rounds`），
      * 其余战斗不传时仍按原版 60。 */
@@ -2689,6 +2770,7 @@
       skip(byButton) {
         if (rec.settling || rec.skipped || rec.stopped) return;
         rec.skipped = true;
+        stopSounds();
         rec.skippedByButton = !!byButton;
         /* 开打前奏里按跳过也要**当场**收尾：血条滑入 / 3-2-1-GO 都在 `perform` 里 await，
          * "321GO 播完之前按跳过没反应"。这里把倒计时停住，并用 `wakeSkip` 打断前奏的等待。 */
@@ -2833,10 +2915,11 @@
       if (rec.rounds[i] && rec.rounds[i].timeoutRevive) {
         rec.roundsLeft = Math.max(1, Math.floor(Number(o.maxRounds) || 60));
       }
-      /* 幻兽协战（`isRound:0`）不占原版 60 手回合数，HUD 的剩余回合不往下掉。 */
-      if (!rec.rounds[i] || Number(rec.rounds[i].isRound) !== 0) rec.roundsLeft = Math.max(0, rec.roundsLeft - 1);
       if (rec.hud) refreshBlood(rec.hud);
       await playRound(rec, rec.rounds[i], aborted);
+      // 演完这一手才扣剩余回合：最后一手演出期间仍显示 1，扣到 0 即直接结算；
+      // Sim 同样在第 60 手后立即按血量判胜，不能出现回合为 0 仍继续出手。
+      if (!rec.rounds[i] || Number(rec.rounds[i].isRound) !== 0) rec.roundsLeft = Math.max(0, rec.roundsLeft - 1);
     }
     if (rec.stopped) return;
     /* 收尾：跳过时不播倒地/胜利，与原版 `skipGame()` 一致（`looser.dead(0); congratulate();`）。
@@ -2857,7 +2940,7 @@
       rec.phase = 'ending';       // 胜负演出（倒地 + 胜利姿势 + `winWords`）
       /* 倒地多半已经在本回合"血见底"那一刻起过了（见 `playRound` 的 `impact`）——
        * 这里只补没起过的。⚠ `dead()` 是方法、恒为真，判"演过没有"要问 `isDead()`。 */
-      if (loserF && !loserF.isDead()) await loserF.dead(0);
+      if (loserF && !loserF.isDead()) { sfx('Die'); await loserF.dead(0); }
       if (!aborted()) {
         showWinWords(rec.view && rec.view.byName('winWords'), winner);
         if (winnerF) await winnerF.congratulate();
@@ -2902,6 +2985,107 @@
     rec.stopped = true;
     clean();
     if (o.onEnd) o.onEnd(winner, result, loot, reward);
+  }
+
+  async function loadHdPet(id) {
+    const prefix = HD_PET_PATH + id;
+    try {
+      const [data, source] = await Promise.all([
+        fetch(prefix + '.json').then(r => r.json()),
+        fetch(prefix + '-battle.svg').then(r => r.text()),
+      ]);
+      const svg = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
+      if (svg.localName !== 'svg' || !svg.querySelector('defs')) throw new Error('invalid SVG');
+      return { svg: document.importNode(svg, true), frames: data.frames };
+    } catch (e) {
+      if (window.__errs) window.__errs.push('HD pet ' + id + ': ' + e.message);
+      return null;
+    }
+  }
+  async function playHdPet(rec, r, hooks, aborted) {
+    const id = Number(r.petId), timing = HD_TIMING[id];
+    const asset = await Promise.race([rec.hdPets.get(id), wait(900), rec.skipSignal]);
+    if (aborted()) return;
+    if (!asset || !asset.frames) {
+      if (timing.hit) hooks.hit();
+      if (timing.heal) hooks.heal();
+      return;
+    }
+    const svg = asset.svg;
+    svg.setAttribute('class', 'sf-hd-pet');
+    svg.dataset.pet = id;
+    // 舞台内使用相同坐标系，跟随缩放，保留血条、跳过和飘字的层级。
+    svg.style.pointerEvents = 'none';
+    svg.setAttribute('width', '100%');
+    svg.setAttribute('height', '100%');
+    const layer = document.createElementNS(svg.namespaceURI, 'g');
+    if (Number(r.attacker) === 1) layer.setAttribute('transform', 'translate(1170 0) scale(-1 1)');
+    svg.appendChild(layer);
+    const hud = rec.hud && rec.hud.g;
+    // 原舞台的 blood 排在动态挂载的两名角色之前。出击时把 HUD 临时提到
+    // 最上面，否则直接插在 blood 前面会让角色挡住幻兽的脸和出手动作。
+    const stage = (hud && hud.parentNode) || rec.view.g;
+    const next = hud && hud.nextSibling;
+    stage.appendChild(svg);
+    if (hud && hud.parentNode === stage) stage.appendChild(hud);
+    // 复用每个深度的实例，只有元件切换时才更新引用。
+    const slots = [];
+    let active = 0;
+    function pose(row) {
+      let depth = 0;
+      for (let i = 0; i < row.length; i += 8, depth++) {
+        let node = slots[depth];
+        if (!node) {
+          node = document.createElementNS(svg.namespaceURI, 'use');
+          slots.push(node);
+          layer.appendChild(node);
+        }
+        if (depth >= active) node.removeAttribute('display');
+        const label = row[i];
+        if (node.__part !== label) {
+          node.__part = label;
+          node.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#pet' + id + '-p' + label);
+        }
+        node.setAttribute('opacity', row[i+1]/1000);
+        node.setAttribute('transform', 'matrix(' + [row[i+2]/1000, row[i+3]/1000, row[i+4]/1000,
+          row[i+5]/1000, row[i+6]/10, row[i+7]/10].join(' ') + ')');
+      }
+      for (let i = depth; i < active; i++) slots[i].setAttribute('display', 'none');
+      active = depth;
+    }
+    const lastFrame = Math.max(0, asset.frames.length - 1);
+    const end = Math.min(timing.end || asset.frames.length, asset.frames.length);
+    const hitAt = timing.hit == null ? Infinity : Math.min(timing.hit, lastFrame);
+    const healAt = timing.heal == null ? Infinity : Math.min(timing.heal, lastFrame);
+    let elapsed = 0, prev = timeNow(), frame = -1;
+    try {
+      await new Promise((resolve, reject) => {
+        let task;
+        const finish = () => { caf(task); rec.sleepers.delete(finish); resolve(); };
+        rec.sleepers.add(finish);
+        const draw = now => {
+          if (aborted() || rec !== live) return finish();
+          try {
+            elapsed += Math.min(120, Math.max(0, now - prev)) * rec.speed;
+            prev = now;
+            const n = Math.floor(elapsed / 50);
+            if (n !== frame) {
+              if (frame < hitAt && n >= hitAt) hooks.hit();
+              if (frame < healAt && n >= healAt) hooks.heal();
+              if (n >= end) return finish();
+              frame = n;
+              pose(asset.frames[n] || []);
+            }
+            task = raf(draw);
+          } catch (e) { rec.sleepers.delete(finish); reject(e); }
+        };
+        draw(prev);
+      });
+    } finally {
+      layer.remove();
+      svg.remove();
+      if (hud && hud.parentNode === stage && next && next.parentNode === stage) stage.insertBefore(hud, next);
+    }
   }
 
   async function playRound(rec, r, aborted) {
@@ -2952,6 +3136,7 @@
          * `commonThink` + 思考气泡）。这一段的长度由动画自己给，不再额外补节拍。 */
         const who = rec.fighters[att];
         if (who) {
+          startAttackSound(r);
           await who.attack(r, {});
           if (aborted()) return;
         }
@@ -3044,9 +3229,12 @@
        * 装死 / 绝对防御挡下来的那些不算死（`defensePlan` 会走 defenseSkills）。 */
       const react = () => {
         if (rec.hps[def] <= 0 && !r.fakeDie && !defender.isDead()) {
+          if (!clubTick) sfx('hit');
+          sfx('Die');
           defend = defender.dead(0);
           if (canBack) back = wait(500).then(() => (aborted() || attacker.isDead() ? null : attacker.comeBack(0)));
         } else {
+          sfx(defenseSfxKey(r, def));
           defend = defender.beAttack(r, { guarded: guarded, back: startBack });
         }
         return defend;
@@ -3060,7 +3248,9 @@
           if (rec.hud) refreshBlood(rec.hud);
         });
       }
-      if (clubTickReady && (clubFakeSide === def || hpAfterClubTick <= 0)) defend = clubTickReady.then(react);
+      const delayed = clubTickReady && (clubFakeSide === def || hpAfterClubTick <= 0);
+      if (delayed) sfx('hit');
+      if (delayed) defend = clubTickReady.then(react);
       else react();
       defender.specialEffect();
     };
@@ -3072,7 +3262,12 @@
       if (rec.hud) refreshBlood(rec.hud);
     };
 
-    await attacker.attack(r, { heal: onHeal, hit: () => impact('hook') });
+    startAttackSound(r);
+    const hooks = { heal: onHeal, hit: () => impact('hook') };
+    if (r.action === 'pet' && HD_TIMING[r.petId]) {
+      attacker.lastAttack = { ...attackPlan(r), action: 'pet', id: 0, petSkillId: Number(r.petSkillId) || 0 };
+      await playHdPet(rec, r, hooks, aborted);
+    } else await attacker.attack(r, hooks);
     /* 帧脚本里没有 `beAttack` 的那几档（13 师父驾到 / 14 小宇宙爆发 / 17 来点松果 /
      * attackType 0）本来就不打人：只把血量静默结算，绝不硬塞一段受击演出。 */
     if (!hit && !aborted()) {
@@ -3135,11 +3330,16 @@
       applyHp(rec, r);
       /* 反击被护盾吃掉的那一截也并进红字（`counterAbsorb` 由 sim 落在这拍上）。 */
       const shown = (Number(r.counterDmg) || 0) + (Number(r.counterAbsorb) || 0);
+      if (r.counterBlocked === '绝对防御') sfx('absDefense');
+      else if (r.counterBlocked === '龟甲术') sfx('guijia');
+      else if (shown || r.counterBlocked || r.counterRebound) sfx('hit');
       if (shown) floatNumber(att, shown, 'back');
       if (r.counterRebound) floatNumber(def, r.counterRebound, 'back');
       if (rec.hud) refreshBlood(rec.hud);
       startReaction();
     };
+    if (aborted()) return;
+    sfx('runAround', { attack: true, soft: true });
     await defender.attackBack({ hit: settle });
     settle();
     if (reaction) await reaction;
@@ -3737,7 +3937,7 @@
     preloadCore,
     prefetchMatch,
     /* 幻兽帧：`29 + petId` 与原版 `squirrelAttackConfig` 的 attackType 4 段。 */
-    _petAttackFrame: (petId) => 29 + Math.max(1, Math.min(32, Number(petId) || 1)),
+    _petAttackFrame: (petId) => attackPlan({ action: 'pet', petId }).frame,
     _petDefenseFrame: (petId) => PET_DEFENSE_FRAME[Number(petId)] || -1,
     _defenseKind: (r, hasEquip, lvl, side) => defensePlan(r, hasEquip, lvl, side).kind,
     /* 手里的那把武器（`Squirrel.chooseWeapon` / `chooseWeaponGo` / `showWeaponSize` 三张表）：
@@ -3765,6 +3965,7 @@
     /* 这一拍受击方头顶该飘哪一颗状态图标（`Player.specialEffect` 的 statu 档位）。 */
     _effectStatu: (r) => effectStatu(r),
     WEAPON_ART: Object.freeze({ melee: MELEE_WEAPON_ART, ranged: THROW_WEAPON_ART, size: WEAPON_SIZE_FRAMES }),
+    mountHdPortrait,
     /* 幻兽协战的全部帧号（回归 / 探针用）：攻击帧 30..61、受击帧 11..40，
      * `art` = HUD 幻兽格按 `petsInfo` id 取的原版独立图标（见 `mountPetSlot`）。 */
     PET_FRAMES: Object.freeze({

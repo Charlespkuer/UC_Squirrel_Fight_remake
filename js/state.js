@@ -1229,7 +1229,7 @@
   function petTeam() { return (S.petsTeam || []).map(petByKey).filter(Boolean).map(petInfo); }
   function randomPetDef(grade) {
     ensurePetTables();
-    const pool = PETS.filter((p) => !grade || p.grade === grade);
+    const pool = PETS.filter((p) => (!grade || p.grade === grade) && !(window.__SSDZ_LEGACY_PET_POOL__ && p.id > 32));
     return pool.length ? pool[Math.floor(Math.random() * pool.length)] : PETS[0];
   }
   /** 孵化：200 孵化点，按星级权重随机一只 1 级幻兽；存储格满/点数不足返回失败。 */
@@ -1387,7 +1387,19 @@
   const TRIBUTE_LEVEL_SUM_FULL = 270;
   // 本地日供同时受每位徒弟和全部徒弟的每日上限约束。
   const TRIBUTE_DAILY_EXP_CAP = 800, TRIBUTE_DAILY_GOLD_CAP = 300;
-  const TRIBUTE_TOTAL_EXP_CAP = 1500, TRIBUTE_TOTAL_GOLD_CAP = 600;
+  const TRIBUTE_TOTAL_EXP_CAP = 1000, TRIBUTE_TOTAL_GOLD_CAP = 400;
+  function dailyEconomyV2(date) {
+    const day = String(date || localDate());
+    return typeof GData !== 'undefined' && GData.dailyEconomyV2
+      ? GData.dailyEconomyV2(day) : day >= '2026-12-15';
+  }
+  // 2026-12-15 起全部徒弟合计上限下调为 1000 经验 / 400 金松果。
+  function tributeTotalCaps(date) {
+    if (typeof GData !== 'undefined' && GData.apprenticeTributeTotalCaps) {
+      return GData.apprenticeTributeTotalCaps(date || localDate());
+    }
+    return dailyEconomyV2(date) ? { exp: 1000, gold: 400 } : { exp: 1500, gold: 600 };
+  }
   function apprenticeLevelSum(list) {
     return (Array.isArray(list) ? list : []).reduce((sum, p) => sum + Math.max(1, integer(p && p.level, 1)), 0);
   }
@@ -1410,6 +1422,7 @@
     const goldRatio = apprenticeTributeGoldRatio(sum);
     const ratio = expRatio;                                   // 兼容字段：旧界面读它显示「系数」
     const totalExp = Math.floor(mine.exp * expRatio), totalGold = Math.floor(mine.gold * goldRatio);
+    const totalCaps = tributeTotalCaps(date);
     const weightSum = sum || 1;                              // 全部徒弟等级之和（为 0 时兜底 1）
     const shares = [];
     let acc = 0, prevExp = 0, prevGold = 0, paidExp = 0, paidGold = 0;
@@ -1418,8 +1431,8 @@
       const last = i === rows.length - 1;
       const cumExp = last ? totalExp : Math.round(totalExp * acc);
       const cumGold = last ? totalGold : Math.round(totalGold * acc);
-      const exp = Math.min(TRIBUTE_DAILY_EXP_CAP, TRIBUTE_TOTAL_EXP_CAP - paidExp, Math.max(0, cumExp - prevExp));
-      const gold = Math.min(TRIBUTE_DAILY_GOLD_CAP, TRIBUTE_TOTAL_GOLD_CAP - paidGold, Math.max(0, cumGold - prevGold));
+      const exp = Math.min(TRIBUTE_DAILY_EXP_CAP, totalCaps.exp - paidExp, Math.max(0, cumExp - prevExp));
+      const gold = Math.min(TRIBUTE_DAILY_GOLD_CAP, totalCaps.gold - paidGold, Math.max(0, cumGold - prevGold));
       shares.push({ exp, gold });
       paidExp += exp; paidGold += gold;
       prevExp = cumExp; prevGold = cumGold;
@@ -2387,7 +2400,7 @@
     const g = S.gears.find((x) => x.key === gearKey);
     if (g) { g.used = false; save(); }
   }
-  const GEAR_SELL_RANGE = Object.freeze([[55, 60], [60, 65], [65, 70], [90, 110], [180, 220], [500, 700]]);
+  const GEAR_SELL_RANGE = Object.freeze([[35, 40], [45, 50], [55, 60], [95, 105], [190, 210], [550, 650]]);
   const gearSellRange = (quality) => GEAR_SELL_RANGE[Math.max(0, Math.min(GEAR_SELL_RANGE.length - 1, integer(quality, 0)))] || GEAR_SELL_RANGE[0];
   const gearSellPrice = (quality) => { const [lo, hi] = gearSellRange(quality); return lo + Math.floor(Math.random() * (hi - lo + 1)); };
   function gearQuality(gear) { return gear && gear.orange === true ? 4 : (gearInst(gear.id) || {}).quality || 0; }
@@ -5264,7 +5277,8 @@
     const streak = claimed ? Math.max(1, days)
       : (S.dailyClaimDate === yesterdayDate() ? Math.max(1, days) + 1 : 1);
     const extra = dailyGiftExtra(date);
-    return { date, claimed, streak, gold: Math.min(150, 100 + (streak - 1) * 10), extra,
+    return { date, claimed, streak, gold: dailyEconomyV2(date)
+      ? Math.min(300, 200 + (streak - 1) * 10) : Math.min(150, 100 + (streak - 1) * 10), extra,
       newbie: newbieGift(date),
       /* 兼容旧界面/旧调用：只有轮到挑战书时才是 1。 */
       challengeBooks: extra.id === 23 ? extra.count : 0 };
@@ -5294,14 +5308,14 @@
     { key: 'spar',      name: '和好友切磋 {n} 次',        steps: [1, 2, 3] },
     { key: 'lottery',   name: '抽取 {n} 次每日幸运抽奖',  steps: [1, 2] },   // 每日免费只有 1 次，最多要求 2 次
     { key: 'merge',     name: '合成或融合 {n} 次装备',    steps: [1, 2, 3], minLevel: 10 },
-    { key: 'gem',       name: '合成 {n} 次宝石',          steps: [1, 2, 3], minLevel: 45 },
+    { key: 'gem',       name: '合成 {n} 次宝石',          steps: [1], minLevel: 45, weight: 1 / 3 },
     { key: 'upgrade',   name: '升级武器或技能 {n} 次',    steps: [1], minLevel: 2 },   // 固定 1 次；全都升不动时整条不出现，见 questPoolFor
     { key: 'use',       name: '使用 {n} 个道具',          steps: [2, 4, 6] },
     { key: 'buy',       name: '在商店购买 {n} 件道具',    steps: [1, 2, 3] },
     { key: 'pickup',    name: '拾取 {n} 次战斗掉落',      steps: [1, 2, 3] },
     { key: 'energy',    name: '消耗 {n} 点体力',          steps: [10, 20, 30] },
   ];
-  const QUEST_COUNT = 4;
+  const QUEST_COUNT = 3;
   const QUEST_KEYS = QUEST_TYPES.map((q) => q.key);
   /** 这条任务在 level 级能不能做（没写 minLevel 的就是 1 级就能做）。 */
   function questAvailableAt(key, level) {
@@ -5366,13 +5380,21 @@
   function rollQuests() {
     const date = localDate();
     const rnd = questRng(questSeed(date));
-    const pool = questPoolFor(S ? S.level : 1).map((q) => q.key);
-    // Fisher–Yates：同一天的抽取顺序固定，刷新页面不会换题
-    for (let i = pool.length - 1; i > 0; i--) {
-      const j = Math.floor(rnd() * (i + 1));
-      const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
+    const pool = questPoolFor(S ? S.level : 1).map((q) => ({ key: q.key, weight: Math.max(0, Number(q.weight) || 1) }));
+    // 按任务 weight 加权无放回抽取；同一天固定 seed，刷新页面不会换题。
+    const picked = [];
+    while (picked.length < Math.min(QUEST_COUNT, pool.length)) {
+      const total = pool.reduce((sum, item) => sum + item.weight, 0);
+      let roll = rnd() * total;
+      let pick = pool.length - 1;
+      for (let j = 0; j < pool.length; j++) {
+        roll -= pool[j].weight;
+        if (roll < 0) { pick = j; break; }
+      }
+      picked.push(pool[pick].key);
+      pool.splice(pick, 1);
     }
-    return pool.slice(0, Math.min(QUEST_COUNT, pool.length)).map((key) => {
+    return picked.map((key) => {
       const type = QUEST_TYPES.find((q) => q.key === key);
       const tier = Math.floor(rnd() * type.steps.length);
       // 纯随机 1~2 项：金松果、经验、道具在同一个加权池里抽，抽到才给
@@ -5402,7 +5424,9 @@
     // 「升级武器或技能」还要看手上是否真有升得动的武技——把最后一件升满之后这条当天就该消失。
     const staleLevel = hasList && S.quests.list.some((q) => !q || !questAvailableAt(q.key, level)
       || (q.key === 'upgrade' && !hasUpgradableWS()));
-    if (!hasList || !sameDay || staleLevel) {
+    // 题面条数改了（4→3）后，当天已落库的旧 4 条也要立即重抽，不拖到次日。
+    const wrongCount = hasList && S.quests.list.length !== QUEST_COUNT;
+    if (!hasList || !sameDay || staleLevel || wrongCount) {
       // 重抽时把「已经领过的条数」照旧占位，避免升级换题后当天多领一份奖励
       const claimedCount = sameDay && hasList ? S.quests.list.filter((q) => q && q.claimed === true).length : 0;
       S.quests = { date, list: rollQuests() };
@@ -5434,8 +5458,14 @@
     if (kind === 'friend') bumpDaily('spar', 1, true);
     if (kind === 'challenge') bumpDaily('challenge', 1, true);
   }
-  /** 兼容旧档：老任务只有 gold/exp/extras，新任务直接存 rewards。 */
-  function questRewards(q) {
+  // 2026-12-15 起每条固定含 100 金松果；2026-12-25 起下调为 80；旧档只有 gold/exp/extras，新任务直接存 rewards。
+  const DAILY_QUEST_GOLD_80_FROM = '2026-12-25';
+  function dailyQuestGoldBonus(date) {
+    const day = String(date || '');
+    if (day >= DAILY_QUEST_GOLD_80_FROM) return 80;
+    return dailyEconomyV2(day) ? 100 : 0;
+  }
+  function questRewards(q, date) {
     const nameOf = (id) => { const item = propMap.getValue(id); return item ? item.name : '道具'; };
     const out = [];
     if (Array.isArray(q.rewards) && q.rewards.length) {
@@ -5445,12 +5475,18 @@
         else if (r.kind === 'exp') out.push({ kind: 'exp', id: 15, name: '经验', count: Math.max(1, Number(r.count) || 1) });
         else if (r.id) out.push({ kind: 'prop', id: Number(r.id), name: nameOf(r.id), count: Math.max(1, Number(r.count) || 1) });
       }
-      return out;
+    } else {
+      if (q.gold) out.push({ kind: 'gold', id: 8, name: '金松果', count: q.gold });
+      if (q.exp) out.push({ kind: 'exp', id: 15, name: '经验', count: q.exp });
+      for (const extra of Array.isArray(q.extras) ? q.extras : []) {
+        if (extra && extra.id) out.push({ kind: 'prop', id: Number(extra.id), name: nameOf(extra.id), count: Math.max(1, Number(extra.count) || 1) });
+      }
     }
-    if (q.gold) out.push({ kind: 'gold', id: 8, name: '金松果', count: q.gold });
-    if (q.exp) out.push({ kind: 'exp', id: 15, name: '经验', count: q.exp });
-    for (const extra of Array.isArray(q.extras) ? q.extras : []) {
-      if (extra && extra.id) out.push({ kind: 'prop', id: Number(extra.id), name: nameOf(extra.id), count: Math.max(1, Number(extra.count) || 1) });
+    const gold = out.find(r => r.kind === 'gold');
+    const bonus = dailyQuestGoldBonus(date);
+    if (bonus > 0) {
+      if (gold) gold.count += bonus;
+      else out.unshift({ kind: 'gold', id: 8, name: '金松果', count: bonus });
     }
     return out;
   }
@@ -5459,7 +5495,7 @@
     return quests.list.map((q, index) => {
       const type = QUEST_TYPES.find((t) => t.key === q.key) || { name: q.key };
       const progress = Math.min(q.need, Number(counters[q.key]) || 0);
-      const rewards = questRewards(q);
+      const rewards = questRewards(q, quests.date || localDate());
       const pick = (kind) => { const r = rewards.find((x) => x.kind === kind); return r ? r.count : 0; };
       return {
         index, key: q.key, need: q.need,
@@ -6249,7 +6285,7 @@
     GEM_SOCKET_COST,
     gainExp, consumeEnergy, tickPropStates, fightReward, revengeReward, markRevenged, revengeInfo, noteRevenge, REVENGE_EXP_RATIO, expBoostPct, gainExpWithBoost,
     apprenticeTributeExpRatio, apprenticeTributeGoldRatio, TRIBUTE_EXP_MIN, TRIBUTE_EXP_MAX, TRIBUTE_GOLD_MIN, TRIBUTE_GOLD_MAX,
-    TRIBUTE_DAILY_EXP_CAP, TRIBUTE_DAILY_GOLD_CAP, TRIBUTE_TOTAL_EXP_CAP, TRIBUTE_TOTAL_GOLD_CAP,
+    TRIBUTE_DAILY_EXP_CAP, TRIBUTE_DAILY_GOLD_CAP, TRIBUTE_TOTAL_EXP_CAP, TRIBUTE_TOTAL_GOLD_CAP, tributeTotalCaps, dailyEconomyV2, dailyQuestGoldBonus,
     apprenticeCap, learnSkill, setMaster, clearMaster, addPrentice, removePrentice,
     /* 村庄建筑（祭坛 / 神迹 / 幻兽牧场）：等级 / 升级 / 当日状态 / 神迹属性点。 */
     BUILDING_UP_INFO, BUILDING_MAX_LEVEL, BUILDING_KEYS, BUILDING_IDS, BUILDING_LABEL,

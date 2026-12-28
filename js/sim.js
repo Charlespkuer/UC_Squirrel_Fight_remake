@@ -191,7 +191,7 @@
       // 旧录像的 fighter 没有该字段，退回记录的 power/agility/speed。
       baseStats: Object.fromEntries(['power', 'agility', 'speed'].map((key) => [key, stat(f.baseStats?.[key], stat(f[key], 1))])),
       ap: 0, restNext: false, pendingWeapon: null, stun: 0, silence: 0, disarm: 0, shellCharges: 0,
-      mustHitNext: !!(mods && mods.mustHitFirst), stripTurns: 0, usedFakeDie: false, usedMaster: false, shellCount: 0, usedCosmos: false, jueDuiCount: 0,
+      mustHitNext: !!(mods && mods.mustHitFirst), stripTurns: 0, stripPending: 0, usedFakeDie: false, usedMaster: false, shellCount: 0, usedCosmos: false, jueDuiCount: 0,
       /* 治疗量倍率：塔侧赛前写入（涌泉烙印按层 +10%/层），0 = 完全封疗；
        * 所有治疗都走 healOf()，所以读进这里就全生效。 */
       healMul: Number.isFinite(Number(f.healMul)) && Number(f.healMul) >= 0 ? Number(f.healMul) : 1,
@@ -1090,11 +1090,11 @@
     function petCleanse(c, r) {
       if (!c) return false;
       const had = !!(c.debuffs.power || c.debuffs.agility || c.debuffs.speed || c.dot ||
-        c.stun > 0 || c.silence > 0 || c.disarm > 0 || c.stripTurns > 0 ||
+        c.stun > 0 || c.silence > 0 || c.disarm > 0 || c.stripTurns > 0 || c.stripPending > 0 ||
         c.petWeakPct > 0 || c.petDotPlus || c.petHealCut ||
         Object.keys(c.petSealWeapons || {}).length || Object.keys(c.petSealSkills || {}).length);
       c.debuffs.power = 0; c.debuffs.agility = 0; c.debuffs.speed = 0;
-      c.dot = null; c.stun = 0; c.silence = 0; c.disarm = 0; c.stripTurns = 0;
+      c.dot = null; c.stun = 0; c.silence = 0; c.disarm = 0; c.stripTurns = 0; c.stripPending = 0;
       c.petWeakPct = 0; c.petDotPlus = false;
       c.petSealWeapons = {}; c.petSealSkills = {};
       if (c.petHealCut) { c.healMul = Math.min(c.healMulBase, c.healMul * 2); c.petHealCut = false; }
@@ -1132,10 +1132,11 @@
         if (rule.kind === 'healCut' && (target.petHealCut || target.healMul <= 0)) continue;
         if (rule.kind === 'weak' && target.petWeakPct >= value) continue;
         if (rule.kind === 'seal' && !petSealCandidates(target).length) continue;
+        if (rule.kind === 'petPoison' && target.petPoison) continue;
         if (rule.kind === 'nextCrit' && actor.petNextCrit) continue;
         if (rule.kind === 'dotPlus' && target.petDotPlus) continue;
         if (rule.kind === 'cleanse' && !(actor.debuffs.power || actor.debuffs.agility || actor.debuffs.speed ||
-          actor.dot || actor.stun > 0 || actor.silence > 0 || actor.disarm > 0 || actor.stripTurns > 0 ||
+          actor.dot || actor.stun > 0 || actor.silence > 0 || actor.disarm > 0 || actor.stripTurns > 0 || actor.stripPending > 0 ||
           actor.petWeakPct > 0 || actor.petDotPlus || actor.petHealCut ||
           Object.keys(actor.petSealWeapons || {}).length || Object.keys(actor.petSealSkills || {}).length)) continue;
         if (!chance(petTrigger(pet.skillId, pet.level))) continue;
@@ -1169,7 +1170,12 @@
         r.petNextCrit = true;
       } else if (rule.kind === 'cleanse') {
         petCleanse(actor, r);
+      } else if (rule.kind === 'petPoison') {
+        // 与武器流血分开计时，净化只移除普通持续伤害。
+        target.petPoison = { dmg: value, rounds: petDotRounds(target, 4) };
+        r.petPoison = value;
       } else if (rule.kind === 'dotPlus') {
+        if (target.petPoison) target.petPoison.rounds++;
         target.petDotPlus = true;
         r.petDotPlus = true;
         if (target.dot) target.dot.rounds = Math.max(target.dot.rounds, petDotRounds(target, target.dot.rounds));
@@ -1177,6 +1183,7 @@
         if (target.silence > 0) target.silence += 1;
         if (target.disarm > 0) target.disarm += 1;
         if (target.stripTurns > 0) target.stripTurns += 1;
+        if (target.stripPending > 0) target.stripPending += 1;
       }
       pushRound(r);
       /* 这一下把对手打进装死时，先让对手的逆向推倒/回光术结算完，再走本回合的主行动；
@@ -1392,7 +1399,7 @@
         return;
       }
       // 普攻
-      if (chance(dodgeChance(att, def))) { markDodge(r, def); pushRound(r); return; }
+      if (chance(dodgeChance(att, def))) { markDodge(r, def); maybeCounter(att, def, r, 'common'); pushRound(r); return; }
       let raw = Math.round(effPower(att) * (0.8 + Math.random() * 0.4));
       if (xhEarly !== 1) raw = Math.round(raw * xhEarly); // 仙鹤前期凶猛（无尽塔后期会降到 1）
       if (att.npcType === 'tl' && att.hp < att.maxHp * 0.25) raw = Math.round(raw * 1.3); // 螳螂低血爆发
@@ -1411,8 +1418,8 @@
       if (def.practice) return;
       // 被打方用普攻反击；必中近战也能被反击，只有大榔头(2)写明「不会被反击」。
       if (r.fakeDie || def.hp <= 0 || att.hp <= 0) return;
-      // 被闪避/被归零的一手没打中，不能触发反击（否则回放先飘闪避再演反击）。
-      if (r.dodge || r.firstDodge || r.firstHitZero) return;
+      // 先机预判 / 风影身法归零的攻击不触发反击；普通闪避仍可反击（原版闪避动画同样进入反击帧）。
+      if (r.firstDodge || r.firstHitZero) return;
       // 荆棘已回应过这一手就不再反击；绝对防御挡下仍按 25%（熊猫 45%）反击。
       if (r.thornsDmg || (r.reboundHurt && !r.jueDui)) return;
       /* 49「基础反击率效果提升N%」按原版「反击几率加 N%」的加点口径叠加（25/45 基线 + N 个百分点）。 */
@@ -1558,6 +1565,7 @@
         let dodgePct = dodgeChance(att, def);
         if (!mustHit && chance(dodgePct)) {
           markDodge(r, def);
+          maybeCounter(att, def, r, (w.type === '近战' && w.id !== 2) ? 'melee' : 'ranged');
           grantFreeTurn();
           pushRound(r);
           att.weaponBoostImmune = false;
@@ -1726,7 +1734,9 @@
               /* 原表：真1~真5 = 8/16/28/40/56（%）。trueVal 已经是百分数，不能再 ×100。 */
               const stripPct = trueVal(8, lv);
               if (stripPct > 0 && chance(stripPct)) {
-                def.stripTurns = petDotRounds(def, 4);
+                const turns = petDotRounds(def, 4);
+                if (def.stripTurns > 0) def.stripTurns = turns;
+                else def.stripPending = turns;
                 r.stripApplied = Math.round(stripPct);
                 r.specialEffect = 1;          // 原版日志字段：中了脱装备特效
               }
@@ -1819,7 +1829,7 @@
       r.action = 'common';
       const dodge = chance(dodgeChance(att, def));
       att.mustHitNext = false;
-      if (dodge) { markDodge(r, def); pushRound(r); return; }
+      if (dodge) { markDodge(r, def); maybeCounter(att, def, r, 'common'); pushRound(r); return; }
       let raw = Math.round(effPower(att) * (0.8 + Math.random() * 0.4) * (1 + effect(att, 5) / 100));
       if (att.petNextCrit) {
         att.petNextCrit = false;
@@ -1836,7 +1846,7 @@
     function tickRestrictions(actor) {
       if (actor.silence > 0) actor.silence--;
       if (actor.disarm > 0) actor.disarm--;
-      if (actor.stripTurns > 0) actor.stripTurns--;   // 真·色诱之术：脱光装备的剩余回合
+      if (actor.stripTurns > 0) actor.stripTurns--;   // 脱装只按被脱装者自己的行动回合扣，不把对方回合或受击被动算进去
     }
 
     // 塔 buff「先手制敌」：开局对敌人造成其最大生命比例的伤害（不致死）
@@ -1885,6 +1895,21 @@
     /* 只统计**行动条正常选出的出手**（不含小宇宙 / 装死这种 immediate 追加行动）：
      * 同一方连续 5 次后，第 6 次强制推进给另一方。 */
     let lastApActor = null, apRun = 0;
+    let timedOut = false;
+    const tickPetPoison = (unit, extra) => {
+      const effect = unit && unit.petPoison;
+      if (!effect) return false;
+      const dotDmg = Math.max(0, Math.round(Number(effect.dmg) || 0));
+      if (unit.practice) unit.hp = Math.max(1, unit.hp - dotDmg);
+      else unit.hp -= dotDmg;
+      const dotRound = { attacker: unit.side, action: 'dot', dmg: dotDmg, selfDot: true,
+        petPoison: true, noteText: '绝命毒师', noteSide: unit.side };
+      if (extra) dotRound.isRound = 0;
+      tryDeathSave(unit, dotRound);
+      pushRound(dotRound);
+      if (--effect.rounds <= 0) unit.petPoison = null;
+      return unit.hp <= 0;
+    };
     /* 60 手打满按血量比例判负，但整场没掉到 0 血 → 免死条目一次都不会触发；
      * 所以玩家侧被判负且还有 deathSaves 时消耗一条（同 consumeDeathSave）、重开 60 手窗口。
      * 只对玩家（A）生效，敌人 bossLife 与木桩战不参与。 */
@@ -1944,12 +1969,12 @@
       return true;
     };
     while (A.hp > 0 && B.hp > 0) {
-      // 一个窗口 60 手；打满先补装死协战（可能改血量比例），再试涅槃加时，成功就手数归零。
-      if (actions >= actionCap && !(pendingImmediate[0] && ['fakeDie','resumeTurn'].includes(pendingImmediate[0].reason))) {
-        flushPetReactions(A, B, pushRound);
-        flushPetReactions(B, A, pushRound);
+      // 一个窗口 60 手。窗口打满、双方都没死时不再补发任何追加行动或反应
+      // （装死 / 补完主行动 / 双投 / 幻兽协战都不能越过上限），只有涅槃复活能开下一轮窗口；
+      // 否则直接按此时双方剩余血量比例结算。
+      if (actions >= actionCap) {
         if (A.hp <= 0 || B.hp <= 0) break;
-        if (!tryTimeoutRevive()) break;
+        if (!tryTimeoutRevive()) { timedOut = true; break; }
         actions = 0;
       }
       const followup = pendingImmediate.shift() || null;
@@ -1991,6 +2016,14 @@
           else { lastApActor = actor; apRun = 1; }
         }
       }
+      // 色诱脱装在成功后的下一回合生效，不再等目标自己行动；持续仍只按目标行动扣。
+      for (const c of [A, B]) {
+        if (c.stripPending > 0) {
+          c.stripTurns = c.stripPending;
+          c.stripPending = 0;
+          c.stripVersion = (Number(c.stripVersion) || 0) + 1;
+        }
+      }
       if (followup && followup.reason === 'resumeTurn') {
         takeMainAction(actor, actor === A ? B : A, followup.resume || followup);
         if (A.hp <= 0 && godSave(A)) A.hp = 1;
@@ -2003,6 +2036,8 @@
       actor.turnSkills = {};
       for (const cdId of Object.keys(actor.skillCd || {})) if (actor.skillCd[cdId] > 0) actor.skillCd[cdId]--;
       const def = actor === A ? B : A;
+      // 练功木桩永远不会轮到自己的回合，绝命毒师在玩家每次正常行动前补跳一次。
+      if (def.practice && !followup) tickPetPoison(def, true);
       // 木桩上一拍掉的血在下一拍开头回满，回放用 practiceHeal 飘字。
       if (def.practice && def.hp < def.maxHp) {
         const heal = Math.max(0, def.maxHp - def.hp);
@@ -2064,6 +2099,7 @@
         if (actor.dot.rounds <= 0) actor.dot = null;
         if (actor.hp <= 0) break;
       }
+      if (tickPetPoison(actor, true)) break;
       if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); tickRestrictions(actor); continue; }
       if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); tickRestrictions(actor); continue; }
 
@@ -2085,9 +2121,11 @@
       if (B.hp <= 0 && godSave(B)) B.hp = 1;
     }
 
-    // 60 手卡在装死那一拍时，装死触发的协战仍要补发（可能改变胜负）。
-    flushPetReactions(A, B, pushRound);
-    flushPetReactions(B, A, pushRound);
+    // 超时结算必须止步于第 60 手结束时的血量；只有正常分出胜负时才补发挂起的幻兽协战。
+    if (!timedOut) {
+      flushPetReactions(A, B, pushRound);
+      flushPetReactions(B, A, pushRound);
+    }
 
     let winner;
     if (A.hp <= 0 && B.hp <= 0) winner = 0;

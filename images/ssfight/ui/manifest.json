@@ -44,11 +44,11 @@
   "repair": "5614"
  },
  "dictionarySize": 7876,
- "exportedTags": 8467,
+ "exportedTags": 8487,
  "bundles": [
   {
    "file": "tags.json",
-   "tags": 1624
+   "tags": 1628
   },
   {
    "file": "tags-home.json",
